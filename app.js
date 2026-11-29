@@ -98,7 +98,7 @@ function setWho(updating) {
 }
 /** האם המשתמש באמצע הקלדה או עריכה – אז לא מרעננים כדי לא למחוק לו את מה שכתב. */
 function isTyping() {
-  if (S.recBusy || S.mic || S.dict || S.bgN) return true; // באמצע הקלטה או העלאה – לא מרעננים את המסך
+  if (S.recBusy || S.mic || S.dict || S.bgN || S.erOpen) return true; // באמצע הקלטה או העלאה – לא מרעננים את המסך
   const a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
   return [...document.querySelectorAll('#panel textarea, #panel input, #main textarea, #main input:not([type=search])')]
@@ -1151,45 +1151,113 @@ async function setStatus(status) {
     const box = document.getElementById('saleBox');
     if (box && !confirm('לסמן "נמכר" בלי לפתוח שורת רכש?\nלחץ "ביטול" כדי למלא את פרטי הרכישה.')) { box.open = true; box.scrollIntoView({ behavior: 'smooth' }); return; }
   }
-  let reason = '', note = '';
+  let reason = '', free = false;
   if (status === 'סיום') {
-    reason = await askEndReason(S.current);
-    if (!reason) return;
-    if (typeof reason === 'object') { note = reason.note; reason = reason.reason; }
+    const res = await askEndReason(S.current);
+    if (!res) return;
+    reason = res.text; free = !!res.free;
   }
-  bgWrite('setStatus', { ...ref(), status, reason, ...(note ? { note } : {}) }, 'המצב עודכן', status === 'סיום' && reason ? { H: status, AQ: reason } : { H: status });
+  // בליד הקטגוריה ב"סיבת סיום" נקבעת בשרת – מגיעה עם השורה המעודכנת
+  bgWrite('setStatus', { ...ref(), status, reason, ...(free ? { free: true } : {}) }, 'המצב עודכן', status === 'סיום' && reason && !free ? { H: status, AQ: reason } : { H: status });
   openLead(S.current.row, true);
 }
 
-/** חלון סיבת סיום (חובה): ליד – בחירה מהרשימה; לקוח (שורת רכש) – טקסט חופשי. מחזיר '' אם בוטל. */
+/** חלון סיבת סיום (חובה). ליד: טקסט חופשי, לפחות 15 תווים (שמואל, 29.11.26) – הקטגוריה ל"סיבת סיום" נבחרת בשרת.
+ *  לקוח (שורת רכש): טקסט חופשי. בשניהם אפשר להקליט או להעלות הקלטה, והתמלול נכנס לתיבה.
+ *  מחזיר {text, free} או null אם בוטל. */
+const END_FREE_MIN = 15;
+const ER_MAX_BYTES = 4.4 * 1024 * 1024;
+function audioMimeOf(f) {
+  const t = String(f.type || '').split(';')[0].toLowerCase();
+  if (/^audio\//.test(t)) return t === 'audio/x-m4a' ? 'audio/mp4' : t;
+  const ext = (String(f.name || '').split('.').pop() || '').toLowerCase();
+  return { ogg: 'audio/ogg', opus: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', mp3: 'audio/mpeg', wav: 'audio/wav', webm: 'audio/webm', flac: 'audio/flac', amr: 'audio/amr' }[ext] || '';
+}
 function askEndReason(r) {
   return new Promise(resolve => {
-    const lead = r.isLead, opts = (S.data.lists.AQ || []);
+    const lead = r.isLead;
+    S.erOpen = true;
     const wrap = document.createElement('div');
     wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
     wrap.innerHTML = `<div class="card" style="max-width:420px;width:100%;margin:0">
       <h3 style="margin-top:0">${lead ? 'למה הליד נסגר?' : 'מה גרם ללקוח לסיים?'}</h3>
       <div class="muted" style="margin-bottom:8px">${esc(v(r, 'A'))} · ${esc(v(r, 'G'))}${lead ? '' : '<br>תאריך הסיום יהיה היום.'}</div>
-      ${lead ? opts.map(o => `<button class="btn light erOpt" style="display:block;width:100%;margin:6px 0;text-align:right">${esc(o)}</button>`).join('') +
-          // "אחר": שדה חופשי. הסיבה בגליון = "אחר", והפירוט נכנס לסיכום (שמואל, 19.11.26)
-          '<div id="erOther" style="display:none;margin-top:6px"><textarea id="erOtherText" style="width:100%;min-height:70px" placeholder="פרט למה הליד נסגר"></textarea><div class="row" style="margin-top:6px"><button class="btn" id="erOtherOk">&#x2713; אישור</button></div></div>'
-        : '<textarea id="erText" style="width:100%;min-height:90px" placeholder="כתוב בקצרה מה גרם לו לסיים"></textarea><div class="row" style="margin-top:8px"><button class="btn" id="erOk">סיום ליווי</button></div>'}
+      <textarea id="erText" style="width:100%;min-height:100px" placeholder="${lead ? 'כתוב, הקלט או העלה הקלטה: למה בעצם הליד נסגר?' : 'כתוב בקצרה מה גרם לו לסיים'}"></textarea>
+      ${lead ? `<div class="muted" id="erCnt" style="font-size:12px">לפחות ${END_FREE_MIN} תווים</div>` : ''}
+      <div class="row" id="erRecRow" style="margin-top:6px">
+        <button class="btn light" id="erRec">&#x1F3A4; הקלטה</button>
+        <button class="btn light" id="erUp">&#x1F4CE; העלאת הקלטה</button>
+        <input type="file" id="erFile" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.aac,.amr" style="display:none">
+      </div>
+      <div id="erBusy" class="muted" style="display:none;margin-top:6px"></div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="erOk">${lead ? 'סגירת ליד' : 'סיום ליווי'}</button></div>
       <div style="display:flex;justify-content:flex-end;margin-top:14px;border-top:1px solid var(--line);padding-top:10px"><button class="btn ghost" id="erCancel">&#x2715; ביטול</button></div></div>`;
-    const done = val => { wrap.remove(); resolve(val); };
-    wrap.querySelectorAll('.erOpt').forEach(b => b.onclick = () => {
-      const o = b.textContent.trim();
-      if (o !== 'אחר') return done(o);
-      wrap.querySelectorAll('.erOpt').forEach(x => x.classList.toggle('on', x === b));
-      wrap.querySelector('#erOther').style.display = 'block';
-      wrap.querySelector('#erOtherText').focus();
-    });
-    const oo = wrap.querySelector('#erOtherOk');
-    if (oo) oo.onclick = () => { const t = wrap.querySelector('#erOtherText').value.trim(); if (!t) return toast('כתוב בקצרה למה הליד נסגר', true); done({ reason: 'אחר', note: 'סיבת סגירה: ' + t }); };
-    wrap.querySelector('#erCancel').onclick = () => done('');
-    const ok = wrap.querySelector('#erOk');
-    if (ok) ok.onclick = () => { const t = wrap.querySelector('#erText').value.trim(); if (!t) return toast('חובה לכתוב סיבה', true); done(t); };
+    const $ = s => wrap.querySelector(s);
+    const ta = $('#erText'), busyEl = $('#erBusy');
+    let rec = null, working = false;
+    const cnt = () => { const n = ta.value.trim().length, el = $('#erCnt'); if (el) { el.textContent = n >= END_FREE_MIN ? '' : `לפחות ${END_FREE_MIN} תווים (${n})`; } };
+    ta.oninput = cnt;
+    const setBusy = msg => { working = !!msg; busyEl.style.display = msg ? 'block' : 'none'; busyEl.textContent = msg || ''; $('#erOk').disabled = !!msg; $('#erUp').disabled = !!msg; };
+    const stopStream = () => { if (rec) { clearInterval(rec.tick); rec.stream.getTracks().forEach(t => t.stop()); } };
+    const done = val => { if (rec) { rec.cancel = true; try { rec.mr.stop(); } catch (e) {} stopStream(); rec = null; } S.erOpen = false; wrap.remove(); resolve(val); };
+    async function sendAudio(blob, mime) {
+      if (blob.size > ER_MAX_BYTES) return toast('ההקלטה גדולה מדי (עד 3 דקות בערך)', true);
+      setBusy('מתמלל את ההקלטה…');
+      try {
+        const j = await call('transcribe', { data: await blobB64(blob), mime, row: r.row, purpose: lead ? 'סגירת ליד' : 'סיום ליווי' });
+        if (!j.text) toast('לא שמעתי כלום בהקלטה. נסה שוב או כתוב.', true);
+        else { ta.value = ta.value.trim() ? ta.value.trim() + ' ' + j.text : j.text; cnt(); toast('התמלול נכנס לתיבה. אפשר לערוך.'); }
+      } catch (e) { toast('התמלול לא הצליח: ' + (e.message || e) + '. אפשר לכתוב ידנית.', true); }
+      setBusy('');
+    }
+    $('#erRec').onclick = async () => {
+      if (working) return;
+      if (rec) { rec.sec = (Date.now() - rec.t0) / 1000; clearInterval(rec.tick); try { rec.mr.stop(); } catch (e) {} return; }
+      if (S.dict || S.mic || S.recBusy) return toast('יש כבר הקלטה שפועלת', true);
+      if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)) return toast('הדפדפן הזה לא מאפשר הקלטה. אפשר להעלות קובץ או לכתוב.', true);
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+      catch (e) { return toast('אין גישה למיקרופון. אפשר להעלות קובץ או לכתוב.', true); }
+      const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+      let mr;
+      try { mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : {}); }
+      catch (e) { stream.getTracks().forEach(t => t.stop()); return toast('ההקלטה לא הצליחה להתחיל', true); }
+      const me = rec = { mr, stream, chunks: [], t0: Date.now(), cancel: false };
+      mr.ondataavailable = e => { if (e.data && e.data.size) me.chunks.push(e.data); };
+      mr.onstop = () => {
+        me.stream.getTracks().forEach(t => t.stop()); clearInterval(me.tick);
+        if (rec === me) rec = null;
+        $('#erRec').innerHTML = '&#x1F3A4; הקלטה'; $('#erRec').className = 'btn light';
+        if (me.cancel) return;
+        const mime = (mr.mimeType || (me.chunks[0] && me.chunks[0].type) || 'audio/webm').split(';')[0];
+        const blob = new Blob(me.chunks, { type: mime });
+        if ((me.sec || 0) < 1.5 || blob.size < 1500) return toast('ההקלטה קצרה מדי', true);
+        sendAudio(blob, mime);
+      };
+      mr.start(1000);
+      $('#erRec').className = 'btn';
+      const show = () => { const s = Math.floor((Date.now() - me.t0) / 1000); $('#erRec').innerHTML = '&#x23F9; סיום הקלטה ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); if (s >= 180) $('#erRec').click(); };
+      show(); me.tick = setInterval(show, 1000);
+    };
+    $('#erUp').onclick = () => { if (!working && !rec) $('#erFile').click(); };
+    $('#erFile').onchange = e => {
+      const f = e.target.files && e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      const mime = audioMimeOf(f);
+      if (!mime) return toast('זה לא נראה כמו קובץ קול', true);
+      sendAudio(f, mime);
+    };
+    $('#erCancel').onclick = () => done(null);
+    $('#erOk').onclick = () => {
+      if (working) return;
+      if (rec) return toast('קודם סיים את ההקלטה', true);
+      const t = ta.value.replace(/\s+/g, ' ').trim();
+      if (!t) return toast(lead ? 'חובה לכתוב למה הליד נסגר' : 'חובה לכתוב סיבה', true);
+      if (lead && t.length < END_FREE_MIN) return toast(`כתוב קצת יותר – לפחות ${END_FREE_MIN} תווים`, true);
+      done({ text: t, free: lead });
+    };
     document.body.appendChild(wrap);
-    const ta = wrap.querySelector('#erText'); if (ta) ta.focus();
+    ta.focus();
   });
 }
 async function transfer(to) {
