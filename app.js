@@ -849,7 +849,7 @@ function leadPanel(r) {
       <button class="btn light" onclick="const v=document.getElementById('advSel').value; if (v !== '${esc(C)}') transfer(v)">החלף</button></div>`}
   </div>`}
 
-  ${!r.isLead && v(r, 'G') === 'רכש פגישה' && H === 'פעיל' ? bookingCard(r) : ''}
+  ${H === 'פעיל' && (r.isLead || v(r, 'G') === 'רכש פגישה') ? bookingCard(r) : ''}
 
   ${!r.isLead && /^רכש (פגישה|ליווי)/.test(v(r, 'G')) ? `<div class="card"><label>&#x1F4C1; תיקיית הלקוח</label>
     <div class="muted" style="margin-bottom:6px">מעדכן את מסמך "סיכומי פגישות": שם, מייל, טלפון, סיכום איש המכירות והשאלון (אם מולא). רק מה שחסר נוסף. מתעדכן לבד גם במכירה ובקביעת פגישה.</div>
@@ -1297,11 +1297,21 @@ function waSend(phone, text) {
   window.open('https://api.whatsapp.com/send?phone=' + waPhone(phone) + '&text=' + encodeURIComponent(text), '_blank');
 }
 
-/* ---------- קביעת פגישה עם אפרים (רק בשורת "רכש פגישה" פעילה) ---------- */
+/* ---------- קביעת פגישה עם אפרים: בשורת "רכש פגישה" פעילה, ומ-30.11.26 גם ישר מליד פעיל (בלי שורת רכש) ---------- */
 function ddmm(isoD) { const [y, m, d] = isoD.split('-'); return d + '.' + m + '.' + y.slice(2); }
+function setBookPrice(p) {
+  S.bookPrice = p;
+  ['half', 'full'].forEach(x => { const b = document.getElementById('bp_' + x); if (b) b.className = 'btn ' + (x === p ? 'on' : 'light'); });
+}
 function bookingCard(r) {
   S.bookMode = '';
-  return `<div class="card" id="bookCard"><label>&#x1F4C5; קביעת פגישה עם אפרים${v(r, 'L') ? ' (תאריך בגליון: ' + esc(v(r, 'L')) + ')' : ''}</label>
+  // בליד: בחירת מחיר לקישור התשלום. ברירת מחדל: לידים מוובינר – 500 ₪ (50%)
+  S.bookPrice = r.isLead ? (v(r, 'AE') === 'וובינר' ? 'half' : 'full') : '';
+  return `<div class="card" id="bookCard"><label>&#x1F4C5; קביעת פגישה עם אפרים${!r.isLead && v(r, 'L') ? ' (תאריך בגליון: ' + esc(v(r, 'L')) + ')' : ''}</label>
+    ${r.isLead ? `<div class="muted" style="margin-bottom:6px">הפגישה נקבעת ישר מהליד, בלי שורת רכש. כשהלקוח משלם – "מכירה" רגילה, והזימון עובר לשורת הרכש.</div>
+    <div class="row"><span class="muted">מחיר:</span>
+      <button class="btn ${S.bookPrice === 'half' ? 'on' : 'light'}" id="bp_half" onclick="setBookPrice('half')">500 ₪ (50%)</button>
+      <button class="btn ${S.bookPrice === 'full' ? 'on' : 'light'}" id="bp_full" onclick="setBookPrice('full')">מחיר מלא</button></div>` : ''}
     <div class="row"><span class="muted">סוג הפגישה:</span>
       <button class="btn light" id="bm_zoom" onclick="setBookMode('zoom')">זום</button>
       <button class="btn light" id="bm_front" onclick="setBookMode('front')">פרונטלי</button>
@@ -1319,7 +1329,7 @@ async function sendMeetText(via) {
     // מייל: קודם מביאים את הטקסט, ואז לחיצה על "פתח מייל" (פתיחת אפליקציית מייל חייבת לחיצה ישירה)
     busy(true);
     try {
-      const res = await call('meetText', ref());
+      const res = await call('meetText', { ...ref(), price: S.bookPrice || '' });
       S.lastMail = res.text;
       const box = document.getElementById('slots');
       if (box) box.innerHTML = `<div class="row" style="margin-top:8px"><button class="btn" onclick="mailSend('${esc(clientEmail(S.current))}', 'פגישת פיצוח אסטרטגית – יעדים', S.lastMail)">&#x2709; פתח מייל ל-${esc(clientEmail(S.current))}</button></div>`;
@@ -1329,7 +1339,7 @@ async function sendMeetText(via) {
   const w = window.open('about:blank', '_blank');
   busy(true);
   try {
-    const res = await call('meetText', ref());
+    const res = await call('meetText', { ...ref(), price: S.bookPrice || '' });
     const url = 'https://api.whatsapp.com/send?phone=' + waPhone(phone) + '&text=' + encodeURIComponent(res.text);
     if (w && !w.closed) w.location.href = url; else window.open(url, '_blank');
   } catch (e) { if (w && !w.closed) w.close(); toast(e.message || String(e), true); } finally { busy(false); }
@@ -1342,7 +1352,7 @@ async function loadSlots() {
   const box = document.getElementById('slots');
   box.innerHTML = '<div class="muted" style="margin-top:8px">בודק ביומן של אפרים…</div>';
   try {
-    const res = await call('slots', ref());
+    const res = await call('slots', { ...ref(), price: S.bookPrice || '' });
     S.slots = res;
     let html = '';
     if (res.booked) {
@@ -1364,14 +1374,15 @@ async function pickSlot(date, time) {
   if (!S.bookMode) return toast('בחר קודם זום או פרונטלי', true);
   const r = S.current, mode = S.bookMode === 'zoom' ? 'בזום' : 'פרונטלית במשרד';
   const again = S.slots && S.slots.booked;
-  if (!confirm(`${again ? 'לשנות את מועד הפגישה' : 'לקבוע פגישה'} של ${v(r, 'A')} עם אפרים\nל${ddmm(date)} בשעה ${time}, ${mode}?\n\n${v(r, 'A').trim().startsWith('בדיקה') ? 'שורת בדיקה: הזימון ייכנס רק ליומן של שמואל, בלי מוזמנים.' : 'הזימון יישלח במייל לאפרים, לנריה' + (v(r, 'D').includes('@') ? ' וללקוח' : '') + '.'}`)) return;
-  const res = await writeCall('book', { ...ref(), date, time, mode: S.bookMode }, again ? 'מועד הפגישה עודכן ביומן' : 'הפגישה נקבעה ביומן');
+  const priceTxt = r.isLead ? `\nמחיר: ${S.bookPrice === 'half' ? '500 ₪ (50%)' : 'מחיר מלא'} – עוד לא שולם, לא נפתחת שורת רכש.` : '';
+  if (!confirm(`${again ? 'לשנות את מועד הפגישה' : 'לקבוע פגישה'} של ${v(r, 'A')} עם אפרים\nל${ddmm(date)} בשעה ${time}, ${mode}?${priceTxt}\n\n${v(r, 'A').trim().startsWith('בדיקה') ? 'שורת בדיקה: הזימון ייכנס רק ליומן של שמואל, בלי מוזמנים.' : 'הזימון יישלח במייל לאפרים, לנריה' + (v(r, 'D').includes('@') ? ' וללקוח' : '') + '.'}`)) return;
+  const res = await writeCall('book', { ...ref(), date, time, mode: S.bookMode, price: S.bookPrice || '' }, again ? 'מועד הפגישה עודכן ביומן' : 'הפגישה נקבעה ביומן');
   const phone = v(r, 'E'), m = S.bookMode;
   openLead(r.row, true);
   const box = document.getElementById('slots');
   if (!box) return;
   S.lastWa = res.wa;
-  box.innerHTML = `<div class="notes" style="margin-top:8px">&#x2705; ${again ? 'המועד עודכן' : 'הפגישה נקבעה'}: ${ddmm(date)} בשעה ${time} (${m === 'zoom' ? 'זום' : 'פרונטלי'}). התאריך נכתב בעמודה L.</div>
+  box.innerHTML = `<div class="notes" style="margin-top:8px">&#x2705; ${again ? 'המועד עודכן' : 'הפגישה נקבעה'}: ${ddmm(date)} בשעה ${time} (${m === 'zoom' ? 'זום' : 'פרונטלי'}). ${r.isLead ? 'תאריך החזרה עודכן ליום הפגישה, כדי לבדוק אז שהתשלום נכנס.' : 'התאריך נכתב בעמודה L.'}</div>
     ${res.noEmail ? '<div class="muted" style="margin-top:6px;color:#b00">ללקוח אין מייל בגליון, ולכן הזימון לא נשלח אליו. שלח לו את הפרטים בוואטסאפ.</div>' : ''}
     ${waMailRow(phone, clientEmail(r))}`;
 }
