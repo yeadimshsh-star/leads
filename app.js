@@ -284,7 +284,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 function waPhone(p) { const d = String(p).replace(/\D/g, ''); return d.startsWith('0') ? '972' + d.slice(1) : d; }
 /* WhatsApp Business (שמואל, 30.11.26): אצל נריה, באנדרואיד, כל קישורי הוואטסאפ נפתחים ב-WhatsApp Business (הוואטסאפ של יעדים),
  * ולא בוואטסאפ הפרטי שלו. אצל כל השאר – הקישור הרגיל. */
-const WA_BUSINESS_USERS = ['נריה'];
+const WA_BUSINESS_USERS = ['נריה', 'שמואל']; // שמואל נוסף 30.11.26
 function waBiz() { return !!(S.data && WA_BUSINESS_USERS.includes(S.data.me) && /Android/i.test(navigator.userAgent)); }
 function waUrl(phone, text) {
   const p = waPhone(phone), t = text ? '&text=' + encodeURIComponent(text) : '';
