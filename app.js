@@ -860,6 +860,7 @@ function leadPanel(r) {
       <button class="btn light" onclick="const v=document.getElementById('advSel').value; if (v !== '${esc(C)}') transfer(v)">החלף</button></div>`}
   </div>`}
 
+  ${r.isLead && H === 'נמכר' ? leadMeetCard(r) : ''}
   ${H === 'פעיל' && (r.isLead || v(r, 'G') === 'רכש פגישה') ? bookingCard(r) : ''}
 
   ${!r.isLead && /^רכש (פגישה|ליווי)/.test(v(r, 'G')) ? `<div class="card"><label>&#x1F4C1; תיקיית הלקוח</label>
@@ -1333,6 +1334,33 @@ function bookingCard(r) {
       ${clientEmail(r) ? `<button class="btn light" onclick="sendMeetText('mail')">&#x2709; שלח במייל</button>` : ''}</div>` : ''}
     <div id="slots"></div></div>`;
 }
+/** כרטיס הליד אחרי שנקבעה ממנו פגישה (שמואל, 30.11.26): עובדים מתוך הליד, ושורת הרכש מתעדכנת ברקע.
+ *  מציג את שורת "רכש פגישה" האחרונה של אותו לקוח: מועד, סכום, שולם, וכפתור "שולם" שמעדכן אותה. */
+function leadPurchase(r) {
+  const j = parseDate(v(r, 'J')) || 0;
+  return S.rows.filter(x => x.row !== r.row && v(x, 'G') === 'רכש פגישה' && sameClient(x, r) && (parseDate(v(x, 'J')) || 0) >= j).sort((a, b) => b.row - a.row)[0] || null;
+}
+function leadMeetCard(r) {
+  const p = leadPurchase(r);
+  if (!p) return '';
+  const paid = v(p, 'Q') === 'כן';
+  const justBooked = S.leadMeetWa && S.leadMeetWa.row === r.row;
+  return `<div class="card"><label>&#x1F4C5; פגישה עם אפרים</label>
+    <div>${v(p, 'L') ? 'מועד: <b>' + esc(v(p, 'L')) + '</b> · ' : ''}${v(p, 'O') ? 'סכום: ' + esc(v(p, 'O')) + ' ₪ · ' : ''}שולם: <b style="color:${paid ? '#0a7' : '#c00'}">${paid ? 'כן' : 'לא'}</b>${v(p, 'H') !== 'פעיל' ? ' · ' + esc(v(p, 'H')) : ''}</div>
+    <div class="muted" style="margin-top:4px">שורת הרכש (${esc(v(p, 'AO'))}) מתעדכנת אוטומטית. הליד נפתח ב-${esc(v(r, 'J'))} ונסגר ב-${esc(v(r, 'L'))}.</div>
+    <div class="row" style="margin-top:8px">
+      ${!paid ? `<button class="btn teal" onclick="markMeetPaid(${p.row})">&#x2713; התשלום התקבל</button>` : ''}
+      <button class="btn light" onclick="openLead(${p.row})">פתח את שורת הרכש</button></div>
+    ${justBooked ? `<div class="notes" style="margin-top:8px">&#x2705; ${esc(S.leadMeetWa.msg)}</div>${S.leadMeetWa.noEmail ? '<div class="muted" style="margin-top:6px;color:#b00">ללקוח אין מייל בגליון, ולכן הזימון לא נשלח אליו. שלח לו את הפרטים בוואטסאפ.</div>' : ''}${waMailRow(v(r, 'E'), clientEmail(r))}` : ''}
+  </div>`;
+}
+async function markMeetPaid(n) {
+  const p = rowByNum(n);
+  if (!p || !confirm(`לסמן שהתשלום על הפגישה של ${v(p, 'A')} התקבל?\n(בשורת הרכש: "שולם" = כן)`)) return;
+  const back = S.current && S.current.row;
+  await writeCall('update', { row: p.row, fp: p.fp, id: v(p, 'AO'), changes: { Q: { old: v(p, 'Q'), value: 'כן' } } }, 'עודכן: התשלום התקבל');
+  if (back) openLead(back, true);
+}
 /** ההודעה ללקוח: אם נקבעה פגישה – מועד, יומן, שאלון ותשלום; אם עוד לא – שאלון ותשלום, והמועד בהמשך */
 // נפתח חלון מיד בלחיצה (אחרת הדפדפן בטלפון חוסם), ואז מכוונים אותו לוואטסאפ כשהטקסט מגיע מהשרת
 async function sendMeetText(via) {
@@ -1395,7 +1423,14 @@ async function pickSlot(date, time) {
     : await writeCall('book', { ...ref(), date, time, mode: S.bookMode }, again ? 'מועד הפגישה עודכן ביומן' : 'הפגישה נקבעה ביומן');
   if (!res) return;
   const phone = v(r, 'E'), m = S.bookMode;
-  openLead(r.isLead && res.newRow ? res.newRow : r.row, true);
+  if (r.isLead) {
+    // נשארים בכרטיס הליד (שמואל, 30.11.26). הכרטיס "פגישה עם אפרים" מציג את שורת הרכש שנפתחה ברקע
+    S.lastWa = res.wa;
+    S.leadMeetWa = { row: r.row, noEmail: res.noEmail, msg: `הפגישה נקבעה: ${ddmm(date)} בשעה ${time} (${m === 'zoom' ? 'זום' : 'פרונטלי'}). נפתחה ברקע שורת "רכש פגישה" (לא שולם). אפשר לשלוח ללקוח את הפרטים:` };
+    openLead(r.row, true);
+    return;
+  }
+  openLead(r.row, true);
   const box = document.getElementById('slots');
   if (!box) return;
   S.lastWa = res.wa;
