@@ -282,6 +282,17 @@ function render() {
 /* ---------- רכיבים ---------- */
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function waPhone(p) { const d = String(p).replace(/\D/g, ''); return d.startsWith('0') ? '972' + d.slice(1) : d; }
+/* WhatsApp Business (שמואל, 30.11.26): אצל נריה, באנדרואיד, כל קישורי הוואטסאפ נפתחים ב-WhatsApp Business (הוואטסאפ של יעדים),
+ * ולא בוואטסאפ הפרטי שלו. אצל כל השאר – הקישור הרגיל. */
+const WA_BUSINESS_USERS = ['נריה'];
+function waBiz() { return !!(S.data && WA_BUSINESS_USERS.includes(S.data.me) && /Android/i.test(navigator.userAgent)); }
+function waUrl(phone, text) {
+  const p = waPhone(phone), t = text ? '&text=' + encodeURIComponent(text) : '';
+  if (waBiz()) return 'intent://send/?phone=' + p + t + '#Intent;scheme=whatsapp;package=com.whatsapp.w4b;end';
+  return text ? 'https://api.whatsapp.com/send?phone=' + p + t : 'https://wa.me/' + p;
+}
+/** מאפייני href/target לכפתור וואטסאפ בלי טקסט */
+function waAttrs(phone) { return waBiz() ? `href="${waUrl(phone)}"` : `href="${waUrl(phone)}" target="_blank"`; }
 function dueBadge(r) {
   if (r.due === 'overdue') return `<span class="badge red">באיחור · ${esc(v(r, 'K'))}</span>`;
   if (r.due === 'today') return '<span class="badge orange">היום</span>';
@@ -308,7 +319,7 @@ function leadItem(r) {
     </div>
     <div class="acts" onclick="event.stopPropagation()">
       ${phone ? `<a class="icon ph" href="tel:${esc(phone)}" onclick="return dial(this)" title="חיוג">${ICON.phone}</a>
-      <a class="icon wa" href="https://wa.me/${waPhone(phone)}" target="_blank" title="וואטסאפ">${ICON.wa}</a>` : ''}
+      <a class="icon wa" ${waAttrs(phone)} title="וואטסאפ">${ICON.wa}</a>` : ''}
     </div>
   </div>`;
 }
@@ -545,7 +556,7 @@ function clientItem(r) {
     </div>
     <div class="acts" onclick="event.stopPropagation()">
       ${phone ? `<a class="icon ph" href="tel:${esc(phone)}" onclick="return dial(this)" title="חיוג">${ICON.phone}</a>
-      <a class="icon wa" href="https://wa.me/${waPhone(phone)}" target="_blank" title="וואטסאפ">${ICON.wa}</a>` : ''}
+      <a class="icon wa" ${waAttrs(phone)} title="וואטסאפ">${ICON.wa}</a>` : ''}
     </div>
   </div>`;
 }
@@ -558,7 +569,7 @@ function meetingItem(r) {
       <div class="sub">שולם ב־${esc(v(r, 'J') || '—')} · ${esc(v(r, 'C') || '—')}${v(r, 'Q') ? ' · שולם: ' + esc(v(r, 'Q')) : ''}</div><div>${when}</div></div>
     <div class="acts" onclick="event.stopPropagation()">
       ${phone ? `<a class="icon ph" href="tel:${esc(phone)}" onclick="return dial(this)">${ICON.phone}</a>
-      <a class="icon wa" href="https://wa.me/${waPhone(phone)}" target="_blank">${ICON.wa}</a>` : ''}
+      <a class="icon wa" ${waAttrs(phone)}>${ICON.wa}</a>` : ''}
     </div></div>`;
 }
 function setCF(k, val) { S.cf[k] = val; render(); }
@@ -813,7 +824,7 @@ function leadPanel(r) {
     <div class="muted" style="margin-top:6px">שורה ${r.row} · תחילה ${esc(v(r, 'J') || '—')}${v(r, 'L') ? ' · סיום ' + esc(v(r, 'L')) : ''}${v(r, 'AE') ? ' · ערוץ: ' + esc(v(r, 'AE')) : ''}</div>
     <div class="row" style="margin-top:10px">
       ${phone ? `<a class="btn light" href="tel:${esc(phone)}" onclick="return dial(this)">${ICON.phone} ${esc(phone)}</a>
-        <a class="btn light" style="color:#128C7E" href="https://wa.me/${waPhone(phone)}" target="_blank">${ICON.wa} וואטסאפ</a>
+        <a class="btn light" style="color:#128C7E" ${waAttrs(phone)}>${ICON.wa} וואטסאפ</a>
         <button class="btn teal" onclick="pickTemplate()">${ICON.wa} &#x2709; שלח טקסט מוכן</button>
         <button class="btn ghost" onclick="saveContact()" title="שמירת המספר באנשי הקשר בטלפון">&#x1F4BE; שמירה באנשי קשר</button>` : clientEmail(r) ? `<span class="muted">אין טלפון</span> <button class="btn teal" onclick="pickTemplate()">&#x2709; שלח טקסט מוכן במייל</button>` : '<span class="muted">אין טלפון</span>'}
       ${phone2 ? `<a class="btn ghost" href="tel:${esc(phone2)}" onclick="return dial(this)">${ICON.phone} ${esc(phone2)}</a>` : ''}
@@ -1294,7 +1305,8 @@ function mailSend(email, subject, text) {
 
 /** שליחת טקסט בוואטסאפ. api.whatsapp.com ולא wa.me – ההפניה של wa.me משבשת אימוג'י בחלק מהמכשירים. */
 function waSend(phone, text) {
-  window.open('https://api.whatsapp.com/send?phone=' + waPhone(phone) + '&text=' + encodeURIComponent(text), '_blank');
+  if (waBiz()) { location.href = waUrl(phone, text); return; }
+  window.open(waUrl(phone, text), '_blank');
 }
 
 /* ---------- קביעת פגישה עם אפרים: בשורת "רכש פגישה" פעילה, ומ-30.11.26 גם ישר מליד פעיל (בלי שורת רכש) ---------- */
@@ -1308,7 +1320,7 @@ function bookingCard(r) {
   // בליד: בחירת מחיר לקישור התשלום. ברירת מחדל: לידים מוובינר – 500 ₪ (50%)
   S.bookPrice = r.isLead ? (v(r, 'AE') === 'וובינר' ? 'half' : 'full') : '';
   return `<div class="card" id="bookCard"><label>&#x1F4C5; קביעת פגישה עם אפרים${!r.isLead && v(r, 'L') ? ' (תאריך בגליון: ' + esc(v(r, 'L')) + ')' : ''}</label>
-    ${r.isLead ? `<div class="muted" style="margin-bottom:6px">הפגישה נקבעת ישר מהליד, בלי שורת רכש. כשהלקוח משלם – "מכירה" רגילה, והזימון עובר לשורת הרכש.</div>
+    ${r.isLead ? `<div class="muted" style="margin-bottom:6px">קביעת מועד מכאן פותחת אוטומטית שורת "רכש פגישה" (לא שולם), והליד מסומן "נמכר".</div>
     <div class="row"><span class="muted">מחיר:</span>
       <button class="btn ${S.bookPrice === 'half' ? 'on' : 'light'}" id="bp_half" onclick="setBookPrice('half')">500 ₪ (50%)</button>
       <button class="btn ${S.bookPrice === 'full' ? 'on' : 'light'}" id="bp_full" onclick="setBookPrice('full')">מחיר מלא</button></div>` : ''}
@@ -1336,12 +1348,13 @@ async function sendMeetText(via) {
     } catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
     return;
   }
-  const w = window.open('about:blank', '_blank');
+  const w = waBiz() ? null : window.open('about:blank', '_blank');
   busy(true);
   try {
     const res = await call('meetText', { ...ref(), price: S.bookPrice || '' });
-    const url = 'https://api.whatsapp.com/send?phone=' + waPhone(phone) + '&text=' + encodeURIComponent(res.text);
-    if (w && !w.closed) w.location.href = url; else window.open(url, '_blank');
+    const url = waUrl(phone, res.text);
+    if (waBiz()) { if (w && !w.closed) w.close(); location.href = url; }
+    else if (w && !w.closed) w.location.href = url; else window.open(url, '_blank');
   } catch (e) { if (w && !w.closed) w.close(); toast(e.message || String(e), true); } finally { busy(false); }
 }
 function setBookMode(m) {
@@ -1374,15 +1387,19 @@ async function pickSlot(date, time) {
   if (!S.bookMode) return toast('בחר קודם זום או פרונטלי', true);
   const r = S.current, mode = S.bookMode === 'zoom' ? 'בזום' : 'פרונטלית במשרד';
   const again = S.slots && S.slots.booked;
-  const priceTxt = r.isLead ? `\nמחיר: ${S.bookPrice === 'half' ? '500 ₪ (50%)' : 'מחיר מלא'} – עוד לא שולם, לא נפתחת שורת רכש.` : '';
+  const priceTxt = r.isLead ? `\nמחיר: ${S.bookPrice === 'half' ? '500 ₪ (50%)' : 'מחיר מלא'} – עוד לא שולם.\nתיפתח אוטומטית שורת "רכש פגישה", הליד יסומן "נמכר", ותישלח הודעה לאפרים ולנריה.` : '';
   if (!confirm(`${again ? 'לשנות את מועד הפגישה' : 'לקבוע פגישה'} של ${v(r, 'A')} עם אפרים\nל${ddmm(date)} בשעה ${time}, ${mode}?${priceTxt}\n\n${v(r, 'A').trim().startsWith('בדיקה') ? 'שורת בדיקה: הזימון ייכנס רק ליומן של שמואל, בלי מוזמנים.' : 'הזימון יישלח במייל לאפרים, לנריה' + (v(r, 'D').includes('@') ? ' וללקוח' : '') + '.'}`)) return;
-  const res = await writeCall('book', { ...ref(), date, time, mode: S.bookMode, price: S.bookPrice || '' }, again ? 'מועד הפגישה עודכן ביומן' : 'הפגישה נקבעה ביומן');
+  // מליד (30.11.26): השרת פותח שורת "רכש פגישה" וקובע עליה. אחר כך עוברים לשורת הרכש החדשה
+  const res = r.isLead
+    ? await writeCall('bookLead', { ...ref(), date, time, mode: S.bookMode, price: S.bookPrice || 'half' }, 'נפתחה שורת רכש פגישה והפגישה נקבעה ביומן')
+    : await writeCall('book', { ...ref(), date, time, mode: S.bookMode }, again ? 'מועד הפגישה עודכן ביומן' : 'הפגישה נקבעה ביומן');
+  if (!res) return;
   const phone = v(r, 'E'), m = S.bookMode;
-  openLead(r.row, true);
+  openLead(r.isLead && res.newRow ? res.newRow : r.row, true);
   const box = document.getElementById('slots');
   if (!box) return;
   S.lastWa = res.wa;
-  box.innerHTML = `<div class="notes" style="margin-top:8px">&#x2705; ${again ? 'המועד עודכן' : 'הפגישה נקבעה'}: ${ddmm(date)} בשעה ${time} (${m === 'zoom' ? 'זום' : 'פרונטלי'}). ${r.isLead ? 'תאריך החזרה עודכן ליום הפגישה, כדי לבדוק אז שהתשלום נכנס.' : 'התאריך נכתב בעמודה L.'}</div>
+  box.innerHTML = `<div class="notes" style="margin-top:8px">&#x2705; ${again ? 'המועד עודכן' : 'הפגישה נקבעה'}: ${ddmm(date)} בשעה ${time} (${m === 'zoom' ? 'זום' : 'פרונטלי'}). ${r.isLead ? 'נפתחה שורת "רכש פגישה" (לא שולם) – זו השורה שפתוחה עכשיו.' : 'התאריך נכתב בעמודה L.'}</div>
     ${res.noEmail ? '<div class="muted" style="margin-top:6px;color:#b00">ללקוח אין מייל בגליון, ולכן הזימון לא נשלח אליו. שלח לו את הפרטים בוואטסאפ.</div>' : ''}
     ${waMailRow(phone, clientEmail(r))}`;
 }
