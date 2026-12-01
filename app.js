@@ -367,7 +367,7 @@ function viewToday() {
   const none = manualSort(rest.filter(r => r.due === 'none' || r.due === 'other'));
   const week = manualSort(rest.filter(r => r.due === 'future' && r.kTime <= addDays(today0(), 7).getTime()));
   const stock = rest.filter(r => r.due === 'stock').length;
-  return `${S.data.canClients ? asCard() : ''}<h2>היום של ${esc(S.data.me)}</h2>${clockCard()}
+  return `${S.data.canAssist ? asCard() : ''}<h2>היום של ${esc(S.data.me)}</h2>${clockCard()}
     <div class="stats">
       <div class="stat orange" onclick="jumpTo('sec-today')"><b>${tod.length}</b><span>להיום</span></div>
       <div class="stat red" onclick="jumpTo('sec-over')"><b>${over.length}</b><span>באיחור</span></div>
@@ -1854,9 +1854,9 @@ function asCard() {
         <div class="row" style="justify-content:center;margin-top:6px"><button class="btn" onclick="dictStop(false)">&#x23F9; סיום ושליחה</button><button class="btn ghost" onclick="dictStop(true)">&#x2715; ביטול</button></div></div>`
     : a.busy ? `<div class="muted" style="text-align:center;padding:8px">&#x23F3; חושב… (כ-15 שניות)</div>`
     : `<div class="row" style="flex-wrap:nowrap;gap:6px"><button class="btn" style="flex:none;font-size:16px" onclick="dictStart('as')" title="הקלטה">&#x1F3A4; הקלטה</button>
-        <input id="asText" placeholder="${S.asHist && S.asHist.length ? 'שאלת המשך… (או לחץ סגירה לנושא חדש)' : 'שאלה, פנייה, ליד חדש או הערה…'}" style="flex:1;min-width:0" onkeydown="if(event.key==='Enter')asSendText()">
+        <input id="asText" placeholder="${S.asHist && S.asHist.length ? 'שאלת המשך… (או לחץ סגירה לנושא חדש)' : (S.data.canClients ? 'שאלה, פנייה, ליד חדש או הערה…' : 'שאלה על הלידים שלך, ליד חדש או הערה…')}" style="flex:1;min-width:0" onkeydown="if(event.key==='Enter')asSendText()">
         <button class="btn light" style="flex:none" onclick="asSendText()">שלח</button></div>
-      ${a.res || (S.asHist && S.asHist.length) ? '' : '<div class="muted" style="margin-top:6px">למשל: "כמה לקוחות יש אצל אליחי?" · "פניית שירות ליוסף, ביקש חשבונית, חזרה ביום ראשון" · "ליד חדש דוד 052…"</div>'}`}
+      ${a.res || (S.asHist && S.asHist.length) ? '' : `<div class="muted" style="margin-top:6px">${S.data.canClients ? 'למשל: "כמה לקוחות יש אצל אליחי?" · "פניית שירות ליוסף, ביקש חשבונית, חזרה ביום ראשון" · "ליד חדש דוד 052…"' : 'למשל: "למי אני צריך לחזור השבוע?" · "מה קורה עם יוסי?" · "ליד חדש דוד 052…" · "תרשום אצל יוסי שביקש לחזור אליו ביום ראשון"'}</div>`}`}
     ${asHistHtml(a.res ? 1 : 0)}
     ${a.res && !a.busy && !d ? asResult(a.res) : ''}
   </div>`;
