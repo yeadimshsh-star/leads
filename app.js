@@ -1891,7 +1891,7 @@ async function asSend(args) {
   try { S.as = { res: await call('assist', args) }; }
   catch (e) { S.as = {}; toast('העוזר לא הצליח: ' + (e.message || e), true); }
   const r = S.as.res;
-  if (r) S.asHist = S.asHist.concat([{ q: r.transcript || args.text || '', a: r.answer || ({ service: 'פתחתי טופס פניית שירות', lead: 'פתחתי טופס ליד חדש', note: 'הצעתי הערה לשמירה' }[r.intent] || ''), f: r.filter || null }]).slice(-6);
+  if (r) S.asHist = S.asHist.concat([{ q: r.transcript || args.text || '', a: r.answer || ({ service: 'פתחתי טופס פניית שירות', lead: 'פתחתי טופס ליד חדש', note: 'הצעתי הערה לשמירה', edit: 'הצעתי שינוי פרטים' }[r.intent] || ''), f: r.filter || null }]).slice(-6);
   if (r && r.intent === 'service') return asToService(r);
   if (r && r.intent === 'lead') return asToLead(r);
   if (S.view !== 'today') go('today'); else render();
@@ -1916,6 +1916,16 @@ function asResult(r) {
       <label>תאריך חזרה (לא חובה)</label><input type="date" value="${r.K}" style="max-width:170px" onchange="S.as.res.K=this.value;render()">${r.K ? ` <span class="muted">${dayName(r.K)}</span>` : ''}
       <div class="row" style="margin-top:8px"><button class="btn teal" onclick="asSaveNote()" ${row ? '' : 'disabled'}>&#x2713; שמור</button>${close}</div>`;
   }
+  if (r.intent === 'edit') {
+    const row = r.row && rowByNum(r.row);
+    const names = { A: 'שם', B: 'שם העסק', E: 'טלפון', D: 'מייל' };
+    return `${heard}<div style="margin-top:8px"><b>&#x270F; שינוי פרטים</b></div>
+      ${row ? `<div style="margin-top:4px"><b>${esc(v(row, 'A'))}</b> <span class="muted">${esc(productName(v(row, 'G')))}${v(row, 'C') ? ' · ' + esc(v(row, 'C')) : ''}</span></div>`
+        : `<div class="muted">לא מצאתי בוודאות את "${esc(r.heard)}".</div>`}
+      ${r.alts.length ? `<div class="muted" style="margin-top:4px">${row ? 'או אולי:' : 'בחר:'}</div>${r.alts.map(rowByNum).filter(Boolean).map(x => `<div class="card lead" style="padding:6px 10px;margin:3px 0" onclick="asPickRow(${x.row})"><div class="main"><div class="name">${esc(v(x, 'A'))}</div><div class="sub">${esc(productName(v(x, 'G')))}${v(x, 'C') ? ' · ' + esc(v(x, 'C')) : ''}</div></div></div>`).join('')}` : ''}
+      ${Object.entries(r.edit || {}).map(([c, val]) => `<label>${names[c]}${row && v(row, c) ? ' <span class="muted">(עכשיו: ' + esc(v(row, c)) + ')</span>' : ''}</label><input value="${esc(val)}" oninput="S.as.res.edit['${c}']=this.value">`).join('')}
+      <div class="row" style="margin-top:8px"><button class="btn teal" onclick="asSaveEdit()" ${row ? '' : 'disabled'}>&#x2713; שמור</button>${close}</div>`;
+  }
   // שאלה / לא ברור
   return `${heard}<div style="margin-top:8px;font-size:17px"><b>${esc(r.answer || 'לא הבנתי. נסה לנסח אחרת.')}</b></div>
     ${r.rows && r.rows.length ? `<details style="margin-top:6px" ${r.rows.length <= 5 ? 'open' : ''}><summary>להציג (${r.rows.length})</summary>${asRowsHtml(r.rows)}</details>` : ''}
@@ -1929,6 +1939,16 @@ async function asSaveNote() {
   const base = { row: row.row, fp: row.fp, id: v(row, 'AO') };
   if (note) await writeCall('addNote', { ...base, text: note }, r.K ? '' : 'ההערה נשמרה');
   if (r.K) await writeCall('setNext', { ...base, value: r.K }, note ? 'ההערה ותאריך החזרה נשמרו' : 'תאריך החזרה נקבע');
+  S.as = {}; render();
+  openLead(row.row);
+}
+async function asSaveEdit() {
+  const r = S.as.res, row = rowByNum(r.row);
+  if (!row) return toast('בחר שורה', true);
+  const changes = {};
+  Object.entries(r.edit || {}).forEach(([c, val]) => { val = String(val || '').trim(); if (val && val !== v(row, c)) changes[c] = { old: row.values[ci(c)] || '', value: val }; });
+  if (!Object.keys(changes).length) return toast('אין שינוי לשמור', true);
+  await writeCall('update', { row: row.row, fp: row.fp, id: v(row, 'AO'), changes }, 'הפרטים עודכנו');
   S.as = {}; render();
   openLead(row.row);
 }
