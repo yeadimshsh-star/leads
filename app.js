@@ -793,6 +793,11 @@ function missingNext() {
   return r && S.touchedId && S.touchedId === (S.currentId || S.current.row) && r.follow && r.active && (r.due === 'none' || r.due === 'other');
 }
 function closeLead(fromHistory) {
+  const pend = S.current && unsavedNext();
+  if (pend) {
+    if (confirm('תאריך החזרה שבחרת (' + dispDate(pend) + ') עוד לא נשמר.\n\nאישור = לשמור אותו\nביטול = לצאת בלי לשמור')) setNext(pend);
+    else { const inp = document.getElementById('nextDate'); if (inp) inp.value = inp.dataset.saved; }
+  }
   if (missingNext()) {
     if (confirm('לליד הזה אין תאריך חזרה או מלאי.\n\nאישור = לקבוע עכשיו\nביטול = לצאת בלי תאריך')) {
       if (window.PWA && fromHistory) history.pushState({ view: S.view, lead: S.currentId || S.current.row }, '');
@@ -843,9 +848,11 @@ function leadPanel(r) {
 
   <div class="card" id="nextCard">
     <label>תאריך חזרה${v(r, 'K') ? ' (כרגע: ' + esc(v(r, 'K')) + ')' : ''}</label>
-    <div class="row">${quick.map(([t, d]) => `<button class="btn light" onclick="pickNext('${iso(addDays(today0(), d))}')">${t}</button>`).join('')}
-      <button class="btn light" onclick="pickNext('מלאי')">מלאי</button></div>
-    <div class="row" style="margin-top:6px"><label style="margin:0">מועד אחר:</label><input type="date" id="nextDate" style="max-width:200px" value="${toIso(v(r, 'K'))}" oninput="S.pendNext='';showDay(this.value)" onchange="S.pendNext='';showDay(this.value)"><span id="nextDay" class="muted" style="min-width:60px">${dayName(toIso(v(r, 'K')))}</span><button class="btn" onclick="const d=document.getElementById('nextDate').value || S.pendNext; if (!d) return toast('בחר תאריך', true); setNext(d)">&#x2713; אישור</button>
+    <div id="nextUnsaved" style="display:none;color:#c00;font-weight:bold;margin-bottom:4px">&#x26A0; התאריך שבחרת עוד לא נשמר – לחץ "✓ אישור"</div>
+    <div class="row">${quick.map(([t, d]) => `<button class="btn light" onclick="setNext('${iso(addDays(today0(), d))}')">${t}</button>`).join('')}
+      <button class="btn light" onclick="setNext('מלאי')">מלאי</button></div>
+    <div class="muted" style="font-size:12px;margin-top:2px">לחיצה על כפתור שומרת מיד</div>
+    <div class="row" style="margin-top:6px"><label style="margin:0">מועד אחר:</label><input type="date" id="nextDate" style="max-width:200px" value="${futureIso(v(r, 'K'))}" data-saved="${futureIso(v(r, 'K'))}" oninput="S.pendNext='';showDay(this.value);nextDirty(this)" onchange="S.pendNext='';showDay(this.value);nextDirty(this)"><span id="nextDay" class="muted" style="min-width:60px">${dayName(futureIso(v(r, 'K')))}</span><button class="btn" onclick="const d=document.getElementById('nextDate').value || S.pendNext; if (!d) return toast('בחר תאריך', true); setNext(d)">&#x2713; אישור</button>
       ${v(r, 'K') ? `<button class="btn ghost" onclick="setNext('')">נקה</button>` : ''}</div>
   </div>
 
@@ -1144,6 +1151,11 @@ function showDay(isoVal) {
   el.style.color = (wd === 5 || wd === 6) ? '#c62828' : '';
   el.style.fontWeight = (wd === 5 || wd === 6) ? '700' : '';
 }
+/** תאריך חזרה (02.12.26): בשדה "מועד אחר" מוצג רק תאריך עתידי (כדי שהלוח ייפתח על החודש הנוכחי),
+ *  ותאריך שנבחר ולא אושר מסומן באדום, ובסגירת הכרטיס שואלים אם לשמור. */
+function futureIso(disp) { const x = toIso(disp); return x && x >= iso(today0()) ? x : ''; }
+function nextDirty(inp) { const w = document.getElementById('nextUnsaved'); if (w) w.style.display = inp.value && inp.value !== inp.dataset.saved ? '' : 'none'; }
+function unsavedNext() { const inp = document.getElementById('nextDate'); return inp && inp.value && inp.value !== inp.dataset.saved ? inp.value : ''; }
 function pickNext(isoVal) {
   const inp = document.getElementById('nextDate'); if (!inp) return;
   if (isoVal === 'מלאי') {
