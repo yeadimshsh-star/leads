@@ -871,6 +871,8 @@ function leadPanel(r) {
 
   ${r.isLead && H === 'נמכר' ? leadMeetCard(r) : ''}
   ${H === 'פעיל' && (r.isLead || v(r, 'G') === 'רכש פגישה') ? bookingCard(r) : ''}
+  ${H === 'פעיל' && v(r, 'G') === 'רכש פגישה' && v(r, 'L') ? `<div class="card"><div class="row"><button class="btn ghost danger" onclick="cancelMeet(${r.row})">&#x274C; ביטול הפגישה</button>
+    <span class="muted">מוחק מהיומן, שולח לאפרים מייל, ושואל מה עושים עם הליד</span></div></div>` : ''}
 
   ${!r.isLead && /^רכש (פגישה|ליווי)/.test(v(r, 'G')) ? `<div class="card"><label>&#x1F4C1; תיקיית הלקוח</label>
     <div class="muted" style="margin-bottom:6px">מעדכן את מסמך "סיכומי פגישות": שם, מייל, טלפון, סיכום איש המכירות והשאלון (אם מולא). רק מה שחסר נוסף. מתעדכן לבד גם במכירה ובקביעת פגישה.</div>
@@ -1381,8 +1383,48 @@ function leadMeetCard(r) {
     <div class="row" style="margin-top:8px">
       ${!paid ? `<button class="btn teal" onclick="markMeetPaid(${p.row})">&#x2713; התשלום התקבל</button>` : ''}
       <button class="btn light" onclick="openLead(${p.row})">פתח את שורת הרכש</button></div>
+    ${v(p, 'H') === 'פעיל' && !v(p, 'L') ? `<div class="row" style="margin-top:8px"><span style="color:#b00">אין מועד לפגישה.</span>
+      <button class="btn" onclick="openLead(${p.row})">&#x1F4C5; לקבוע מועד חדש</button></div>` : ''}
+    ${v(p, 'H') === 'פעיל' ? `<div class="row" style="margin-top:8px"><button class="btn ghost danger" onclick="cancelMeet(${p.row}, ${r.row})">&#x274C; ביטול הפגישה</button></div>` : ''}
     ${justBooked ? `<div class="notes" style="margin-top:8px">&#x2705; ${esc(S.leadMeetWa.msg)}</div>${S.leadMeetWa.noEmail ? '<div class="muted" style="margin-top:6px;color:#b00">ללקוח אין מייל בגליון, ולכן הזימון לא נשלח אליו. שלח לו את הפרטים בוואטסאפ.</div>' : ''}${waMailRow(v(r, 'E'), clientEmail(r))}` : ''}
   </div>`;
+}
+/** ביטול פגישה (נריה ושמואל, 03.12.26): הפגישה נמחקת מהיומן, אפרים מקבל מייל, ונשאלים מה עושים עם הליד:
+ *  נשאר נמכר וקובעים מועד חדש / חוזר לפעיל למכירה מחדש / נסגר עם סיבה */
+function soldLeadOf(p) { return S.rows.find(x => x.isLead && v(x, 'H') === 'נמכר' && sameClient(x, p) && (leadPurchase(x) || {}).row === p.row) || null; }
+function askCancelChoice(p, lead) {
+  return new Promise(resolve => {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+    const paid = v(p, 'Q') === 'כן';
+    const opt = (k, t, d) => `<button class="btn ${k === 'keep' ? '' : 'light'}" style="display:block;width:100%;text-align:right;margin-top:8px;padding:10px" data-k="${k}"><b>${t}</b><div class="muted" style="font-size:13px;font-weight:400">${d}</div></button>`;
+    wrap.innerHTML = `<div class="card" style="max-width:440px;width:100%;margin:0">
+      <h3 style="margin-top:0">ביטול הפגישה של ${esc(v(p, 'A'))}</h3>
+      <div class="muted">${v(p, 'L') ? 'מועד: ' + esc(v(p, 'L')) + ' · ' : ''}שולם: ${paid ? 'כן' : 'לא'}<br>הפגישה תימחק מהיומן (המועד יחזור להיות פנוי), ואפרים יקבל מייל ביטול.</div>
+      <div style="margin-top:10px"><b>מה עושים עם הליד?</b></div>
+      ${opt('keep', 'נשאר נמכר – רק לקבוע מועד חדש', 'שורת הרכש והגבייה נשארות. אחר כך קובעים מועד חדש מהכרטיס.')}
+      ${lead ? opt('reopen', 'חזרה לליד פעיל – למכור מחדש', 'שורת הרכש נמחקת' + (paid ? ', ונפתחת לשמואל משימה לזכות את הלקוח' : ' וגם שורת הגבייה') + '. הליד חוזר לפעיל עם חזרה היום.') : ''}
+      ${lead ? opt('close', 'סגירת הליד', 'שורת הרכש נמחקת' + (paid ? ', ונפתחת לשמואל משימה לזכות את הלקוח' : ' וגם שורת הגבייה') + '. בשלב הבא כותבים למה הליד נסגר.') : ''}
+      <div style="display:flex;justify-content:flex-end;margin-top:14px;border-top:1px solid var(--line);padding-top:10px"><button class="btn ghost" data-k="">&#x2715; לא לבטל</button></div></div>`;
+    wrap.querySelectorAll('button[data-k]').forEach(b => b.onclick = () => { wrap.remove(); resolve(b.dataset.k || null); });
+    document.body.appendChild(wrap);
+  });
+}
+async function cancelMeet(pRow, leadRow) {
+  const p = rowByNum(pRow);
+  if (!p) return;
+  const lead = leadRow ? rowByNum(leadRow) : soldLeadOf(p);
+  const choice = await askCancelChoice(p, lead);
+  if (!choice) return;
+  const args = { row: p.row, fp: p.fp, id: v(p, 'AO'), choice, lead: lead ? { row: lead.row, fp: lead.fp, id: v(lead, 'AO') } : null };
+  if (choice === 'close') {
+    const res = await askEndReason(lead);
+    if (!res) return;
+    args.reason = res.text; args.free = !!res.free;
+  }
+  try { await writeCall('cancelMeet', args, choice === 'keep' ? 'הפגישה בוטלה. אפשר לקבוע מועד חדש' : choice === 'reopen' ? 'הפגישה בוטלה והליד חזר לפעיל' : 'הפגישה בוטלה והליד נסגר'); } catch (e) { return; }
+  if (lead && (choice !== 'keep' || leadRow)) S.currentId = v(lead, 'AO'); // ממשיכים בכרטיס הליד
+  await reload(true);
 }
 async function markMeetPaid(n) {
   const p = rowByNum(n);
