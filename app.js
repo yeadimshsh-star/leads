@@ -160,8 +160,10 @@ function showSales() {
 function closeSales() {
   const box = document.getElementById('celebrate');
   const seen = restore(SEEN_KEY) || [];
-  store(SEEN_KEY, seen.concat(JSON.parse(box.dataset.ids || '[]')).slice(-200));
+  const ids = JSON.parse(box.dataset.ids || '[]');
+  store(SEEN_KEY, seen.concat(ids).slice(-200));
   box.classList.remove('open');
+  if (ids.length) call('seen', { kind: 'sales', ids }).catch(() => {}); // משותף לכל המכשירים
 }
 
 /* ---------- עיבוד שורות ---------- */
@@ -1595,6 +1597,7 @@ function meetBanner() {
 }
 function showMeetings(force) {
   if (!pendMeets().length || (S.meetLater && !force) || document.getElementById('meetBox')) return;
+  if (!force && pendMeets().every(m => m.later)) return; // נדחה ("אחר כך") היום במכשיר אחר
   S.meetIdx = 0; S.meetStep = 'held';
   const wrap = document.createElement('div');
   wrap.id = 'meetBox';
@@ -1602,7 +1605,16 @@ function showMeetings(force) {
   document.body.appendChild(wrap);
   meetRender();
 }
-function meetClose(later) { const w = document.getElementById('meetBox'); if (w) w.remove(); if (later) S.meetLater = true; render(); }
+function meetClose(later) {
+  const w = document.getElementById('meetBox'); if (w) w.remove();
+  if (later) {
+    S.meetLater = true;
+    const ids = pendMeets().map(m => m.id);
+    (S.data.meetings || []).forEach(m => { m.later = true; });
+    if (ids.length) call('seen', { kind: 'meet', ids }).catch(() => {}); // "אחר כך" – לא יקפוץ היום גם במכשירים האחרים
+  }
+  render();
+}
 function meetCur() { const l = pendMeets(); if (S.meetIdx >= l.length) S.meetIdx = 0; return l[S.meetIdx]; }
 function meetRender() {
   const w = document.getElementById('meetBox'), m = meetCur();
