@@ -317,7 +317,7 @@ function leadItem(r) {
     <div class="main">
       <div class="name">${esc(v(r, 'A') || '(ללא שם)')}</div>
       <div class="sub">${esc(v(r, 'G'))} · ${esc(v(r, 'C'))}</div>
-      <div>${r.isService ? '<span class="badge orange">&#x1F6CE; פניית שירות</span>' : ''}${freshBadge(r)}${statusBadge(r)}${dueBadge(r)}</div>
+      <div>${r.isService ? '<span class="badge orange">&#x1F6CE; פניית שירות</span>' : ''}${r.isLead && r.active && String(v(r, 'I')).includes('[נשלח קישור לקביעת פגישה') ? '<span class="badge orange">&#x1F4C5; נשלח קישור – הלקוח עוד לא קבע</span>' : ''}${freshBadge(r)}${statusBadge(r)}${dueBadge(r)}</div>
     </div>
     <div class="acts" onclick="event.stopPropagation()">
       ${phone ? `<a class="icon ph" href="tel:${esc(phone)}" onclick="return dial(this)" title="חיוג">${ICON.phone}</a>
@@ -823,7 +823,7 @@ function leadPanel(r) {
   const rel = related(r);
   // "ראשון הקרוב" (אפרים, 19.11.26): הלקוח אומר "דבר איתי שבוע הבא". ביום ראשון עצמו – ראשון של השבוע הבא
   const toSun = (7 - today0().getDay()) % 7 || 7;
-  const quick = [['מחר', 1], ['3 ימים', 3], ['ראשון הקרוב', toSun], ['שבוע', 7], ['שבועיים', 14], ['חודש', 30]];
+  const quick = [['היום', 0], ['מחר', 1], ['3 ימים', 3], ['ראשון הקרוב', toSun], ['שבוע', 7], ['שבועיים', 14], ['חודש', 30]];
   return `<div class="top"><button class="btn ghost" onclick="closeLead()">&#x2192; חזרה</button><h2>${esc(v(r, 'A') || '(ללא שם)')}</h2></div>
   ${r.never ? `<div class="card" style="background:#F3EDFF;border-color:#B79CF0;color:#4A1FA0"><b>&#x1F44B; עוד אף אחד לא יצר קשר עם הליד הזה.</b> זה הזמן להתקשר. אחרי השיחה רושמים הערה, והסימון יורד.</div>` : ''}
   <div class="card">
@@ -1326,6 +1326,20 @@ function waSend(phone, text) {
 
 /* ---------- קביעת פגישה עם אפרים: בשורת "רכש פגישה" פעילה, ומ-30.11.26 גם ישר מליד פעיל (בלי שורת רכש) ---------- */
 function ddmm(isoD) { const [y, m, d] = isoD.split('-'); return d + '.' + m + '.' + y.slice(2); }
+/** קישור לקביעה עצמית (03.12.26): יוצר קישור אישי בשרת, רושם מעקב, ופותח וואטסאפ עם ההודעה */
+async function sendBookLink() {
+  const r = S.current; if (!r) return;
+  const price = S.bookPrice || 'half';
+  if (!confirm(`לשלוח ל${v(r, 'A')} קישור לבחירת מועד בעצמו (${price === 'half' ? '500 ₪ (50%)' : 'מחיר מלא'})?`)) return;
+  const w = waBiz() ? null : window.open('about:blank', '_blank'); // נפתח כבר עכשיו, כדי שהדפדפן לא יחסום
+  let res;
+  try { res = await writeCall('sendBookLink', { ...ref(), price }, 'הקישור מוכן – נרשם מעקב בליד'); }
+  catch (e) { if (w && !w.closed) w.close(); return; }
+  const url = waUrl(v(r, 'E'), res.wa);
+  if (waBiz()) { if (w && !w.closed) w.close(); location.href = url; }
+  else if (w && !w.closed) w.location.href = url; else window.open(url, '_blank');
+  openLead(r.row, true);
+}
 function setBookPrice(p) {
   S.bookPrice = p;
   ['half', 'full'].forEach(x => { const b = document.getElementById('bp_' + x); if (b) b.className = 'btn ' + (x === p ? 'on' : 'light'); });
@@ -1343,6 +1357,8 @@ function bookingCard(r) {
       <button class="btn light" id="bm_zoom" onclick="setBookMode('zoom')">זום</button>
       <button class="btn light" id="bm_front" onclick="setBookMode('front')">פרונטלי</button>
       <button class="btn" onclick="loadSlots()">הצג מועדים פנויים</button></div>
+    ${r.isLead && v(r, 'E') ? `<div class="row" style="margin-top:8px"><button class="btn teal" onclick="sendBookLink()">&#x1F4C5; שלח ללקוח קישור לבחירת מועד בעצמו</button></div>
+    <div class="muted" style="font-size:12px">הלקוח רואה רק מועדים פנויים ובוחר לבד. הליד נשאר אצלך עם תאריך חזרה בעוד יומיים, עד שהלקוח קובע.</div>` : ''}
     ${v(r, 'E') || clientEmail(r) ? `<div class="row" style="margin-top:8px">
       ${v(r, 'E') ? `<button class="btn teal" onclick="sendMeetText()">${ICON.wa} שלח ללקוח בוואטסאפ: שאלון ותשלום (ומועד אם נקבע)</button>` : ''}
       ${clientEmail(r) ? `<button class="btn light" onclick="sendMeetText('mail')">&#x2709; שלח במייל</button>` : ''}</div>` : ''}
