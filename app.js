@@ -35,6 +35,19 @@ S.bgN = 0; S.bgQ = Promise.resolve();
 window.addEventListener('beforeunload', e => { if (S.bgN) { e.preventDefault(); e.returnValue = 'יש שמירה שעוד לא הסתיימה'; return e.returnValue; } });
 const addLine = line => cur => (cur ? cur + '\n' + line : line);
 function dispDate(isoVal) { if (!isoVal || isoVal === 'מלאי') return isoVal || ''; const [y, m, d] = isoVal.split('-'); return d + '/' + m + '/' + y; }
+/* תור שמירה שנשמר בטלפון (06.12.26, נריה: "קבעתי תאריכים וזה לא נשמר"): כל שינוי נרשם קודם ב-localStorage,
+ * ונמחק משם רק אחרי שהשרת אישר. אם האפליקציה נסגרה או שאין קליטה – השינוי נשלח שוב בפתיחה הבאה או כשחוזרים אליה.
+ * לכל שינוי מזהה (_op), והשרת מדלג על מזהה שכבר נכתב, כך ששליחה חוזרת לא כותבת פעמיים. */
+const OUTBOX_KEY = 'yaadim-outbox-v1';
+const OUTBOX_MAX_AGE = 48 * 3600 * 1000;
+function outbox() { return restore(OUTBOX_KEY) || []; }
+function outboxSet(list) { store(OUTBOX_KEY, list); }
+function outboxDel(op) { outboxSet(outbox().filter(x => x.op !== op)); }
+function isTransient(e) {
+  if (e && e.server) return false; // השרת ענה עם שגיאה – לא לנסות שוב
+  return window.PWA ? true : /network|fetch|timeout|load failed|connection|תקשורת/i.test(String((e && e.message) || e || ''));
+}
+S.inFlight = new Set();
 function bgWrite(action, args, okMsg, changes) {
   const r = S.current;
   if (r) S.touchedId = S.currentId || r.row;
@@ -44,26 +57,60 @@ function bgWrite(action, args, okMsg, changes) {
     patchRow({ row: r.row, values: vals });
   }
   if (okMsg) toast(okMsg);
+  const op = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const item = { op, action, args: { ...args, _op: op }, at: Date.now(), msg: okMsg || action };
+  outboxSet([...outbox(), item]);
+  sendOp(item);
+}
+function sendOp(item) {
+  if (S.inFlight.has(item.op)) return;
+  S.inFlight.add(item.op);
   S.bgN++; setWho(true);
   S.bgQ = S.bgQ.then(async () => {
     try {
-      const res = await call(action, args);
-      (res.rows || []).forEach(patchRow);
+      if (S.bgOffline) return; // שינוי קודם לא עבר – לא מקדימים את הבאים, כדי לשמור על הסדר. יישלחו יחד אחר כך.
+      const res = await call(item.action, item.args);
+      outboxDel(item.op); S.offToast = false;
+      if (S.data) (res.rows || []).forEach(patchRow);
       if (res.conflicts && res.conflicts.length) toast('חלק מהשדות שונו בינתיים בגליון ולא נשמרו: ' + res.conflicts.join(', '), true);
       else if (res.warnings && res.warnings.length) toast(res.warnings.join('. '), true);
     } catch (e) {
-      S.bgFail = true;
-      toast('השמירה לא הצליחה: ' + (e.message || e) + '. השינוי לא נשמר.', true);
+      if (isTransient(e)) {
+        S.bgOffline = true;
+        if (!S.offToast) toast('אין חיבור לשרת כרגע. השינוי שמור בטלפון ויישלח לבד כשיחזור החיבור.', true);
+        S.offToast = true;
+      } else {
+        outboxDel(item.op);
+        S.bgFail = true;
+        toast('השמירה לא הצליחה: ' + (e.message || e) + '. השינוי לא נשמר.', true);
+      }
     } finally {
+      S.inFlight.delete(item.op);
       S.bgN--;
       if (!S.bgN) {
         setWho(false);
-        if (S.bgFail) { S.bgFail = false; reload(true); }
+        if (S.bgOffline) { /* מחכים לחיבור – בלי טעינה מחדש שתדרוס את מה שעל המסך */ }
+        else if (S.bgFail || S.bgReplayed) { S.bgFail = false; S.bgReplayed = false; reload(true); }
         else if (!isTyping()) { render(); if (S.current) reopenCurrent(); }
       }
     }
   });
 }
+/** שולח שוב שינויים שנשארו בטלפון. מחזיר true אם יש מה לשלוח. */
+function flushOutbox() {
+  if (S.bgN) return true;
+  let list = outbox();
+  const fresh = list.filter(x => Date.now() - x.at < OUTBOX_MAX_AGE);
+  if (fresh.length < list.length) {
+    toast((list.length - fresh.length) + ' שינויים ישנים מלפני יותר מיומיים לא נשלחו ונמחקו. כדאי לבדוק את התאריכים.', true);
+    outboxSet(fresh); list = fresh;
+  }
+  if (!list.length) { S.bgOffline = false; return false; }
+  S.bgOffline = false; S.bgReplayed = true;
+  list.forEach(sendOp);
+  return true;
+}
+window.addEventListener('online', () => flushOutbox());
 async function writeCall(action, args, okMsg) {
   busy(true);
   try {
@@ -94,7 +141,11 @@ function restore(key) { try { return JSON.parse(localStorage.getItem(key) || 'nu
 function saveCache() { if (S.data) store(CACHE_KEY, { data: S.data, at: S.loadedAt }); }
 function setWho(updating) {
   const at = S.loadedAt ? new Date(S.loadedAt).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) : '';
-  document.getElementById('who').innerHTML = 'שלום ' + esc(S.data ? S.data.me : '') + '<br>' + (updating ? 'מתעדכן…' : at);
+  const pend = outbox().length;
+  const line = S.bgN ? '💾 שומר' + (S.bgN > 1 ? ' ' + S.bgN + ' שינויים' : '') + '…'
+    : pend ? '<span style="color:#c0392b">⚠ ' + pend + ' שינויים ממתינים לשליחה</span>'
+    : updating ? 'מתעדכן…' : at;
+  document.getElementById('who').innerHTML = 'שלום ' + esc(S.data ? S.data.me : '') + '<br>' + line;
 }
 /** האם המשתמש באמצע הקלדה או עריכה – אז לא מרעננים כדי לא למחוק לו את מה שכתב. */
 function isTyping() {
@@ -106,6 +157,7 @@ function isTyping() {
 }
 async function reload(quiet) {
   if (S.bgN) return; // יש שמירות ברקע – נטען אחרי שיסתיימו
+  if (!S.bgOffline && flushOutbox()) return; // קודם שולחים שינויים שנשארו בטלפון; הטעינה תבוא אחריהם
   if (!quiet && !S.data) document.getElementById('main').innerHTML = '<div class="card muted">טוען נתונים…</div>';
   if (S.data) setWho(true);
   try {
@@ -139,6 +191,7 @@ function startFromCache() {
   buildRows(); render(); setWho(true);
 }
 function maybeRefresh() {
+  if (document.visibilityState === 'visible' && !S.bgN && outbox().length) { flushOutbox(); return; }
   if (document.visibilityState === 'visible' && S.loadedAt && Date.now() - S.loadedAt > REFRESH_MS && !isTyping()) reload(true);
 }
 document.addEventListener('visibilitychange', maybeRefresh);
