@@ -1747,13 +1747,29 @@ async function meetSave(kind) {
       a.follow = { G: S.meetG, C: S.meetC, K: k };
     }
   }
+  // חיווי בתוך החלון (אפרים, 06.12.26): "שומר…" וההודעות הכלליות הוסתרו מאחורי החלון, והלחיצה נראתה כאילו לא עשתה כלום
+  const box = document.querySelector('#meetBox .card'), btns = box ? [...box.querySelectorAll('button')] : [];
+  const okMsg = kind === 'follow' ? `נפתח ${S.meetG} אצל ${S.meetC}, והפגישה נסגרה` : kind === 'noshow' ? 'הפגישה סומנה שלא התקיימה ונסגרה' : 'הפגישה נסגרה';
+  const say = (html, bg) => {
+    let el = document.getElementById('meetMsg');
+    if (!el && box) { el = document.createElement('div'); el.id = 'meetMsg'; box.appendChild(el); }
+    if (el) { el.style.cssText = `margin-top:10px;padding:10px 12px;border-radius:10px;font-weight:700;background:${bg}`; el.innerHTML = html; }
+  };
+  btns.forEach(b => b.disabled = true);
+  say('&#x23F3; שומר…', '#E8EEFA');
   try {
-    await writeCall('meetDone', a, kind === 'follow' ? `נפתח ${S.meetG} אצל ${S.meetC}, והפגישה נסגרה` : 'הפגישה נסגרה');
+    const res = await call('meetDone', a);
+    (res.rows || []).forEach(patchRow);
     S.data.meetings = pendMeets().filter(x => x.id !== m.id);
     saveCache();
     S.meetStep = 'held'; S.meetK = '';
-    if (pendMeets().length) meetRender(); else meetClose();
-  } catch (e) { /* ההודעה כבר הוצגה */ }
+    const more = pendMeets().length;
+    say(`&#x2705; נשמר: ${esc(okMsg)}${more ? '<div style="font-weight:400;margin-top:4px">עוברים לפגישה הבאה…</div>' : ''}`, '#E3F6D7');
+    setTimeout(() => { if (pendMeets().length) meetRender(); else meetClose(); render(); }, 1500);
+  } catch (e) {
+    btns.forEach(b => b.disabled = false);
+    say('&#x26A0; לא נשמר: ' + esc(e.message || String(e)) + '<div style="font-weight:400;margin-top:4px">אפשר לנסות שוב.</div>', '#FDE7E7');
+  }
 }
 /* ---------- פניות שירות (19.11.26) ---------- */
 function serviceStatusCard(r) {
