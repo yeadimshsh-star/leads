@@ -737,7 +737,14 @@ function bonusItems() {
   S.rows.filter(r => !r.isLead).forEach(p => {
     const g = v(p, 'G'), O = num(v(p, 'O')), name = v(p, 'A');
     if (g === 'רכש פגישה') {
-      if (!sellerLead(p, 'ליד פגישה') || !O) return; // פגישה במתנה – לא משולם
+      if (!sellerLead(p, 'ליד פגישה')) return;
+      const txt = v(p, 'N') + ' ' + v(p, 'I');
+      // 07.12.26 (שמואל): O ריק לא אומר מתנה – רק כשכתוב "מתנה" במפורש (ישראל אוחנה שילם במזומן ו-O לא נרשם).
+      // O עם 0 / "לא רלוונטי" נשאר מתנה, כמו קודם.
+      const gift = !O && (String(v(p, 'O')).trim() !== '' || /(^|[^א-ת])(ב?מתנה)([^א-ת]|$)|ללא תשלום|בחינם/.test(txt)); // "מתנהל" אינו מתנה
+      if (gift) return;
+      // פגישה שבוטלה והכסף הוחזר – לא נספרת (לאה דבורה ארנפרוינד, 01.12.26)
+      if (/זיכוי|החזר כספי|הוחזר/.test(txt)) return;
       const d = parseDate(v(p, 'L'));
       const full = O >= 1000 && !/החזר/.test(v(p, 'N'));
       const it = { name, type: full ? 'פגישה במחיר מלא' : 'פגישה חלקית / עם החזר', amount: rate(full ? 'meetFull' : 'meetPart'), date: d, row: p.row };
