@@ -755,10 +755,14 @@ function bonusItems() {
       if (!key) return;
       items.push({ name, type: 'מעטפת צמיחה (' + O.toLocaleString('he-IL') + ' ₪)', amount: rate(key), date: parseDate(v(p, 'J')), row: p.row });
     } else if (g === 'רכש ליווי מקיף') {
+      // ליווי נספר לפי תאריך תחילת הליווי (J) – רק כשהתחיל בפועל (שמואל 10.12.26). בלי J או בעתיד → "בדרך"
       const d = parseDate(v(p, 'J'));
-      if (sellerLead(p, 'ליד ליווי מקיף')) items.push({ name, type: 'ליווי שנריה מכר', amount: rate('accDirect'), date: d, row: p.row });
+      let it = null;
+      if (sellerLead(p, 'ליד ליווי מקיף')) it = { name, type: 'ליווי שנריה מכר', amount: rate('accDirect'), date: d, row: p.row };
       else if (S.rows.some(m => v(m, 'G') === 'רכש פגישה' && sameClient(m, p) && sellerLead(m, 'ליד פגישה')))
-        items.push({ name, type: 'ליווי שאפרים מכר אחרי פגישה של נריה', amount: rate('accEfraim'), date: d, row: p.row });
+        it = { name, type: 'ליווי שאפרים מכר אחרי פגישה של נריה', amount: rate('accEfraim'), date: d, row: p.row };
+      if (!it) return;
+      if (d && d <= t) items.push(it); else pending.push({ ...it, why: d ? 'הליווי מתחיל ב־' + v(p, 'J') : 'עוד אין תאריך תחילת ליווי' });
     }
   });
   return { items, pending };
@@ -804,7 +808,7 @@ function salaryBody() {
       ['שעות עבודה', P.hrs.toFixed(2), money(rate('hour')), `<b>${money(P.hourPay)}</b>`], ...bonusRows,
       ['<b>סה"כ</b>', '', '', `<b>${money(total)}</b>`]], { totalLast: true })}
     ${P.its.length ? `<h3>הבונוסים החודש (${P.its.length})</h3>` + P.its.map(x => `<div class="card lead" onclick="openLead(${x.row})"><div class="main"><div class="name">${esc(x.name)}</div><div class="sub">${esc(x.type)}${x.date ? ' · ' + x.date.toLocaleDateString('he-IL') : ''}</div></div><b style="color:var(--blue)">${money(x.amount)}</b></div>`).join('') : ''}
-    ${P.pending.length && m === ym(t) ? `<h3>בדרך – יחושבו כשהפגישה תתקיים (${P.pending.length})</h3>` + P.pending.map(x => `<div class="card lead" onclick="openLead(${x.row})"><div class="main"><div class="name">${esc(x.name)}</div><div class="sub">${esc(x.type)} · ${esc(x.why)}</div></div><span class="muted">${money(x.amount)}</span></div>`).join('') : ''}
+    ${P.pending.length && m === ym(t) ? `<h3>בדרך – יחושבו כשהפגישה תתקיים או כשהליווי יתחיל (${P.pending.length})</h3>` + P.pending.map(x => `<div class="card lead" onclick="openLead(${x.row})"><div class="main"><div class="name">${esc(x.name)}</div><div class="sub">${esc(x.type)} · ${esc(x.why)}</div></div><span class="muted">${money(x.amount)}</span></div>`).join('') : ''}
     <h3>משמרות (${shifts.length})</h3>
     ${canEdit ? `<button class="btn light" style="margin-bottom:8px" onclick="editShift('')">+ הוספת משמרת ידנית</button>` : ''}
     <div id="shiftForm"></div>
@@ -1579,6 +1583,14 @@ function waMailRow(phone, email) {
 }
 
 /* ---------- מכירה ---------- */
+// ליווי: J = תאריך תחילת הליווי (הפגישה הראשונה עם היועץ), לא תאריך המכירה – לפיו נספר הבונוס (10.12.26)
+const saleIsAcc = g => /ליווי/.test(g);
+const saleJLabel = g => saleIsAcc(g) ? 'תאריך תחילת ליווי (הפגישה הראשונה עם היועץ – אם ידוע)' : 'תאריך רכישה';
+function saleStage() {
+  const g = document.getElementById('s_G').value, j = document.getElementById('s_J');
+  document.getElementById('s_Jl').textContent = saleJLabel(g);
+  j.value = saleIsAcc(g) ? '' : iso(today0());
+}
 function saleForm(r) {
   const L = S.data.lists;
   const g = v(r, 'G').replace(/^ליד/, 'רכש');
@@ -1586,9 +1598,9 @@ function saleForm(r) {
   const defC = g === 'רכש פגישה' ? 'אפרים' : '';
   const sel = (id, opts, cur, empty) => `<select id="${id}">${empty ? '<option value=""></option>' : ''}${opts.map(o => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
   return `<div class="grid2">
-    <div><label>שלב הרכש</label>${sel('s_G', buyStages, g)}</div>
-    <div><label>יועץ (עמודה C בשורת הרכש)</label>${sel('s_C', L.C || [], defC, true)}</div>
-    <div><label>תאריך רכישה</label><input type="date" id="s_J" value="${iso(today0())}"></div>
+    <div><label>שלב הרכש</label>${sel('s_G', buyStages, g).replace('<select ', '<select onchange="saleStage()" ')}</div>
+    <div><label>יועץ (אפשר להשאיר ריק ולהזין אחר כך)</label>${sel('s_C', L.C || [], defC, true)}</div>
+    <div><label id="s_Jl">${saleJLabel(g)}</label><input type="date" id="s_J" value="${saleIsAcc(g) ? '' : iso(today0())}"></div>
     <div><label>אופן תשלום</label>${sel('s_M', L.M || [], '', true)}</div>
     <div><label>תשלום לקוח (₪, לפני מע"מ)</label><input id="s_O" inputmode="decimal"></div>
     <div><label>תשלום ליועץ (₪)</label><input id="s_P" inputmode="decimal"></div>
@@ -1603,8 +1615,7 @@ function saleForm(r) {
 async function sale() {
   const g = id => document.getElementById(id).value.trim();
   const purchase = { G: g('s_G'), C: g('s_C'), J: g('s_J'), M: g('s_M'), O: g('s_O'), P: g('s_P'), Q: g('s_Q'), N: g('s_N'), note: g('s_note'), refund: document.getElementById('s_refund').checked };
-  if (!purchase.C) return toast('בחר יועץ לשורת הרכש', true);
-  if (!confirm(`לפתוח שורת ${purchase.G} עבור ${v(S.current, 'A')}?`)) return;
+  if (!confirm(`לפתוח שורת ${purchase.G} עבור ${v(S.current, 'A')}?${purchase.C ? '' : '\n(בלי יועץ – אפרים יקבל מייל להזין יועץ)'}`)) return;
   const res = await writeCall('sale', { ...ref(), purchase }, 'נפתחה שורת רכש');
   clearDrafts(S.currentId);
   if (res.newRow) openLead(res.newRow, true);
