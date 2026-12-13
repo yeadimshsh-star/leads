@@ -62,21 +62,35 @@ function ddmm(iso) { const [y, m, d] = iso.split('-'); return d + '.' + m; }
 function dayOf(iso) { const w = st.windows.find(x => x.date === iso); return w ? w.day : ''; }
 function keep() { ['name', 'phone', 'email', 'biz'].forEach(k => { const el = document.getElementById('f_' + k); if (el) st.f[k] = el.value; }); }
 function ready() { return st.f.name.trim() && st.f.phone.trim() && st.f.email.trim() && (st.noSlot || (st.date && st.mode)); }
+const SPIN = '<div style="width:38px;height:38px;margin:14px auto;border:4px solid #DDE4F0;border-top-color:#003DB8;border-radius:50%;animation:sp 0.8s linear infinite"></div><style>@keyframes sp{to{transform:rotate(360deg)}}</style>';
+const FORM = () => `<b>הפרטים שלך</b>
+      <label>שם מלא</label><input id="f_name" autocomplete="name" value="${esc(st.f.name)}" oninput="keep();upd()">
+      <label>טלפון נייד</label><input id="f_phone" type="tel" inputmode="tel" autocomplete="tel" value="${esc(st.f.phone)}" oninput="keep();upd()">
+      <label>מייל</label><input id="f_email" type="email" autocomplete="email" value="${esc(st.f.email)}" oninput="keep();upd()">
+      <label>שם העסק / תחום (לא חובה)</label><input id="f_biz" value="${esc(st.f.biz)}" oninput="keep()">`;
 function render() {
   const m = document.getElementById('main'), ws = st.windows || [];
+  if (st.busy) { // מסך המתנה מיידי – שהלקוח יראה שמשהו קורה ולא יסגור את הדף
+    m.innerHTML = `<div class="card" style="text-align:center"><h1>${st.noSlot ? 'שולחים את הפרטים…' : 'קובעים לך את הפגישה…'}</h1>${SPIN}
+      <div>זה לוקח כמה שניות. נא לא לסגור את הדף.</div></div>`;
+    return;
+  }
+  if (st.noSlot || !ws.length) {
+    m.innerHTML = `<div class="card"><h1>נחזור אליך לתיאום מועד</h1>
+      <div>${ws.length ? 'אין בעיה! ' : 'כרגע אין מועדים פנויים בדף. '}משאירים פרטים, ואנחנו ניצור איתך קשר בהקדם כדי לקבוע מועד שנוח לך.</div></div>
+    <div class="card">${FORM()}</div>
+    <div class="card"><button id="go" class="go" onclick="send()"></button><div id="err" class="err"></div>
+      ${ws.length ? `<button class="link" onclick="keep();st.noSlot=false;render()">חזרה לבחירת מועד</button>` : ''}</div>`;
+    upd(); return;
+  }
   const slots = ws.length ? ws.map(w => `<div class="day"><b>יום ${esc(w.day)} ${ddmm(w.date)}</b><div class="chips">${w.starts.map(t =>
       `<button class="chip${!st.noSlot && st.date === w.date && st.time === t ? ' on' : ''}" onclick="pick('${w.date}','${t}')">${t}</button>`).join('')}</div></div>`).join('')
     : '<div>כרגע אין מועדים פנויים בדף. נחזור אליך לתיאום מועד.</div>';
   m.innerHTML = `<div class="card"><h1>תודה על הרכישה! 🎉</h1>
       <div>נשאר עוד צעד קטן: למלא פרטים ולבחור מועד לפגישת הפיצוח האסטרטגית עם אפרים בן שוחט. הפגישה כשעה.</div></div>
-    <div class="card"><b>הפרטים שלך</b>
-      <label>שם מלא</label><input id="f_name" autocomplete="name" value="${esc(st.f.name)}" oninput="keep();upd()">
-      <label>טלפון נייד</label><input id="f_phone" type="tel" inputmode="tel" autocomplete="tel" value="${esc(st.f.phone)}" oninput="keep();upd()">
-      <label>מייל</label><input id="f_email" type="email" autocomplete="email" value="${esc(st.f.email)}" oninput="keep();upd()">
-      <label>שם העסק / תחום (לא חובה)</label><input id="f_biz" value="${esc(st.f.biz)}" oninput="keep()"></div>
+    <div class="card">${FORM()}</div>
     <div class="card"><b>בחירת מועד</b><div class="muted" style="margin-bottom:6px">מוצגים רק מועדים פנויים.</div>${slots}
-      ${ws.length ? `<button class="link" onclick="keep();st.noSlot=!st.noSlot;st.date='';st.time='';render()">${st.noSlot ? 'חזרה לבחירת מועד' : 'אף מועד לא מתאים לי – תחזרו אליי לתיאום'}</button>` : ''}
-      ${st.noSlot ? '<div class="muted">אין בעיה, ניצור איתך קשר לתיאום מועד.</div>' : ''}</div>
+      ${ws.length ? `<button class="link" onclick="keep();st.noSlot=true;st.date='';st.time='';render();scrollTo(0,0)">אף מועד לא מתאים לי – תחזרו אליי לתיאום</button>` : ''}</div>
     ${!st.noSlot && ws.length ? `<div class="card"><b>איך נוח לך?</b><div class="modes">
       <button class="chip${st.mode === 'zoom' ? ' on' : ''}" onclick="keep();st.mode='zoom';render()">💻 בזום</button>
       <button class="chip${st.mode === 'front' ? ' on' : ''}" onclick="keep();st.mode='front';render()">🏢 במשרד ביצהר</button></div></div>` : ''}
@@ -86,11 +100,11 @@ function render() {
 function upd() {
   const b = document.getElementById('go'); if (!b) return;
   b.disabled = !ready() || st.busy;
-  b.textContent = st.busy ? 'שולח…' : st.noSlot || !(st.windows || []).length ? 'שליחת הפרטים' : st.date ? `קביעת הפגישה ליום ${dayOf(st.date)} ${ddmm(st.date)} בשעה ${st.time}` : 'מלאו פרטים ובחרו מועד';
+  b.textContent = st.busy ? 'שולח…' : st.noSlot || !(st.windows || []).length ? 'שליחה – תחזרו אליי' : st.date ? `קביעת הפגישה ליום ${dayOf(st.date)} ${ddmm(st.date)} בשעה ${st.time}` : 'מלאו פרטים ובחרו מועד';
 }
 function pick(date, time) { keep(); st.noSlot = false; st.date = date; st.time = time; render(); }
 async function send() {
-  keep(); st.busy = true; upd();
+  keep(); if (!ready()) return; st.busy = true; render(); scrollTo(0, 0);
   const noSlot = st.noSlot || !(st.windows || []).length;
   try {
     const r = await api('pubWebBook', Object.assign({ w: W, noSlot, date: st.date, time: st.time, mode: st.mode }, st.f));
