@@ -72,8 +72,14 @@ window.PWA = (function () {
       const sess = getSession();
       const auth = sess ? { session: sess } : { idToken: await getToken() };
       // בלי כותרת Content-Type, כדי שהדפדפן לא ישלח בקשת preflight
-      const res = await fetch(BACKEND_URL, { method: 'POST', body: JSON.stringify({ ...auth, action, args: args || {} }) });
-      const out = await res.json();
+      // שמירות מהתור (14.12.26): בקשה שנתקעה ברשת נקטעת אחרי דקה, כדי שלא תעצור את כל התור. השרת מדלג על שמירה כפולה (_op)
+      const ctl = window.AbortController && ((args && args._op) || action === 'batch') ? new AbortController() : null;
+      const tm = ctl ? setTimeout(() => ctl.abort(), 60000) : 0;
+      let res, out;
+      try {
+        res = await fetch(BACKEND_URL, { method: 'POST', body: JSON.stringify({ ...auth, action, args: args || {} }), ...(ctl ? { signal: ctl.signal } : {}) });
+        out = await res.json();
+      } finally { if (tm) clearTimeout(tm); }
       if (out.session) { try { localStorage.setItem(SESSION_KEY, out.session); } catch (e) { } }
       if (out.ok) return out.data;
       if (/התחברות מחדש|אסימון/.test(out.error) && attempt === 0) {
@@ -81,7 +87,7 @@ window.PWA = (function () {
         else { token = null; try { localStorage.removeItem(TOKEN_KEY); } catch (e) { } gisStarted = false; }
         continue;
       }
-      throw new Error(out.error);
+      const err = new Error(out.error); err.server = true; throw err;
     }
   }
   function signOut() {

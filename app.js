@@ -31,83 +31,143 @@ function call(action, args) {
 }
 /* ---------- שמירה ברקע (אפרים, 25.11.26): המסך מתעדכן מיד, והכתיבה לגיליון רצה מאחור בתור ----------
  * תאריך חזרה, הערה, שינוי מצב והעברת טיפול. אם השמירה נכשלת – הודעה, והנתונים נטענים מחדש מהגיליון. */
-S.bgN = 0; S.bgQ = Promise.resolve();
+S.bgN = 0; S.pumping = false; S.retryT = null; S.retryN = 0;
 window.addEventListener('beforeunload', e => { if (S.bgN) { e.preventDefault(); e.returnValue = 'יש שמירה שעוד לא הסתיימה'; return e.returnValue; } });
-const addLine = line => cur => (cur ? cur + '\n' + line : line);
+// מחזיר פונקציה שמוסיפה שורה לסיכום; השורה עצמה נשמרת ב-.line כדי לשמור אותה בתור שבטלפון
+const addLine = line => Object.assign(cur => (cur ? cur + '\n' + line : line), { line });
 function dispDate(isoVal) { if (!isoVal || isoVal === 'מלאי') return isoVal || ''; const [y, m, d] = isoVal.split('-'); return d + '/' + m + '/' + y; }
 /* תור שמירה שנשמר בטלפון (06.12.26, נריה: "קבעתי תאריכים וזה לא נשמר"): כל שינוי נרשם קודם ב-localStorage,
  * ונמחק משם רק אחרי שהשרת אישר. אם האפליקציה נסגרה או שאין קליטה – השינוי נשלח שוב בפתיחה הבאה או כשחוזרים אליה.
- * לכל שינוי מזהה (_op), והשרת מדלג על מזהה שכבר נכתב, כך ששליחה חוזרת לא כותבת פעמיים. */
+ * לכל שינוי מזהה (_op), והשרת מדלג על מזהה שכבר נכתב, כך ששליחה חוזרת לא כותבת פעמיים.
+ * 14.12.26 (נריה: "27 שינויים ממתינים", ליד שנדחה נשאר במסך היום):
+ *  - כל עוד שינוי ממתין, הוא מוחל על הנתונים שעל המסך (applyPending) – גם אחרי תשובה של שינוי אחר או טעינה מהשרת.
+ *  - שגיאה של השרת (לא תקלת רשת) לא תוקעת יותר את כל התור: שגיאה קבועה – השינוי נזרק עם הודעה; נעילה/עומס – ניסיון חוזר.
+ *  - ניסיון חוזר אוטומטי תוך שניות (לא רק כל דקה), ועד 8 שינויים נשלחים בבקשה אחת (batch). */
 const OUTBOX_KEY = 'yaadim-outbox-v1';
 const OUTBOX_MAX_AGE = 48 * 3600 * 1000;
+const BATCH_MAX = 8;
+const RETRY_MS = [2000, 5000, 15000, 30000, 60000];
+const RETRY_MAX_TRIES = 8;
+// שגיאות זמניות של השרת (נעילה תפוסה, עומס של גוגל) – שווה לנסות שוב
+const RETRYABLE_RE = /lock|timed? ?out|too many|simultaneous|service|internal error|server error|try again later/i;
 function outbox() { return restore(OUTBOX_KEY) || []; }
 function outboxSet(list) { store(OUTBOX_KEY, list); }
 function outboxDel(op) { outboxSet(outbox().filter(x => x.op !== op)); }
 function isTransient(e) {
-  if (e && e.server) return false; // השרת ענה עם שגיאה – לא לנסות שוב
+  if (e && e.server) return false; // השרת ענה עם שגיאה – זו לא תקלת רשת
   return window.PWA ? true : /network|fetch|timeout|load failed|connection|תקשורת/i.test(String((e && e.message) || e || ''));
 }
-S.inFlight = new Set();
+const fpOf = vals => [vals[0], vals[4], vals[6], vals[9]].join('|');
+/** מחיל על S.data את השינויים שעוד לא אושרו בשרת, כדי שהמסך יראה אותם גם אחרי טעינה או תשובה של שינוי אחר */
+function applyPending() {
+  if (!S.data || !S.data.rows) return;
+  const list = outbox(); if (!list.length) return;
+  const ao = ci('AO');
+  for (const it of list) {
+    if (!it.ch) continue;
+    let vals = null;
+    if (it.id) vals = S.data.rows.find(x => x && String(x[ao] || '').trim() === it.id);
+    else if (it.row) { const x = S.data.rows[it.row - S.data.firstRow]; if (x && (!it.fp || fpOf(x) === it.fp)) vals = x; }
+    if (!vals) continue;
+    for (const [l, val] of Object.entries(it.ch)) {
+      const k = ci(l); if (k < 0) continue;
+      if (val && typeof val === 'object') { const cur = String(vals[k] || ''); if (!cur.includes(val.add)) vals[k] = cur ? cur + '\n' + val.add : val.add; }
+      else vals[k] = val;
+    }
+  }
+}
 function bgWrite(action, args, okMsg, changes) {
   const r = S.current;
   if (r) S.touchedId = S.currentId || r.row;
-  if (r && changes) {
-    const vals = r.values.slice();
-    for (const [l, f] of Object.entries(changes)) vals[ci(l)] = typeof f === 'function' ? f(vals[ci(l)] || '') : f;
-    patchRow({ row: r.row, values: vals });
-  }
-  if (okMsg) toast(okMsg);
+  const ch = {};
+  if (changes) for (const [l, f] of Object.entries(changes)) ch[l] = typeof f === 'function' ? { add: f.line } : f;
   const op = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const item = { op, action, args: { ...args, _op: op }, at: Date.now(), msg: okMsg || action };
+  const item = { op, action, args: { ...args, _op: op }, at: Date.now(), msg: okMsg || action, id: args.id || '', row: args.row, fp: args.fp || '', ch };
   outboxSet([...outbox(), item]);
-  sendOp(item);
+  if (r && changes) patchRow({ row: r.row, values: r.values.slice() }); // patchRow → buildRows → applyPending מחיל את השינוי
+  if (okMsg) toast(okMsg);
+  pump();
 }
-function sendOp(item) {
-  if (S.inFlight.has(item.op)) return;
-  S.inFlight.add(item.op);
-  S.bgN++; setWho(true);
-  S.bgQ = S.bgQ.then(async () => {
-    try {
-      if (S.bgOffline) return; // שינוי קודם לא עבר – לא מקדימים את הבאים, כדי לשמור על הסדר. יישלחו יחד אחר כך.
-      const res = await call(item.action, item.args);
-      outboxDel(item.op); S.offToast = false;
-      if (S.data) (res.rows || []).forEach(patchRow);
-      if (res.conflicts && res.conflicts.length) toast('חלק מהשדות שונו בינתיים בגליון ולא נשמרו: ' + res.conflicts.join(', '), true);
-      else if (res.warnings && res.warnings.length) toast(res.warnings.join('. '), true);
-    } catch (e) {
-      if (isTransient(e)) {
-        S.bgOffline = true;
-        if (!S.offToast) toast('אין חיבור לשרת כרגע. השינוי שמור בטלפון ויישלח לבד כשיחזור החיבור.', true);
-        S.offToast = true;
-      } else {
-        outboxDel(item.op);
+function expireOld() {
+  const list = outbox(), fresh = list.filter(x => Date.now() - x.at < OUTBOX_MAX_AGE);
+  if (fresh.length < list.length) {
+    toast((list.length - fresh.length) + ' שינויים ישנים מלפני יותר מיומיים לא נשלחו ונמחקו. כדאי לבדוק את התאריכים.', true);
+    outboxSet(fresh);
+  }
+}
+function handleRes(res) {
+  if (!res) return;
+  if (S.data) (res.rows || []).forEach(patchRow);
+  if (res.conflicts && res.conflicts.length) toast('חלק מהשדות שונו בינתיים בגליון ולא נשמרו: ' + res.conflicts.join(', '), true);
+  else if (res.warnings && res.warnings.length) toast(res.warnings.join('. '), true);
+}
+function scheduleRetry() {
+  S.bgOffline = true;
+  clearTimeout(S.retryT);
+  S.retryT = setTimeout(pump, RETRY_MS[Math.min(S.retryN, RETRY_MS.length - 1)]);
+  S.retryN++;
+  if (!S.offToast && S.retryN >= 2) toast('אין חיבור לשרת כרגע. השינויים שמורים בטלפון ויישלחו לבד.', true);
+  if (S.retryN >= 2) S.offToast = true;
+}
+/** שולח את התור לשרת, לפי הסדר. רק משאבה אחת בכל רגע; שינויים חדשים שנוספים בזמן הריצה נשלחים באותה ריצה. */
+async function pump() {
+  if (S.pumping) return;
+  clearTimeout(S.retryT); S.retryT = null;
+  expireOld();
+  if (!outbox().length) { S.bgOffline = false; return; }
+  S.pumping = true; S.bgOffline = false;
+  let wait = false;
+  try {
+    for (;;) {
+      const list = outbox();
+      S.bgN = list.length; setWho(true);
+      if (!list.length) break;
+      let chunk = (S.noBatch || list.length === 1) ? [list[0]] : list.slice(0, BATCH_MAX);
+      let results;
+      try {
+        if (chunk.length === 1) results = [{ ok: true, res: await call(chunk[0].action, chunk[0].args) }];
+        else results = (await call('batch', { ops: chunk.map(x => ({ action: x.action, args: x.args })) })).results || [];
+      } catch (e) {
+        if (isTransient(e)) { wait = true; break; }
+        const msg = (e && e.message) || String(e);
+        if (chunk.length > 1 && /פעולה לא מוכרת|batch/i.test(msg)) { S.noBatch = true; continue; } // שרת ישן בלי batch – שולחים אחד-אחד
+        chunk = [chunk[0]]; results = [{ ok: false, error: msg }];
+      }
+      for (let i = 0; i < chunk.length && !wait; i++) {
+        const it = chunk[i], r = results[i];
+        if (!r) break; // השרת עצר לפני השינוי הזה – יישלח בסיבוב הבא
+        if (r.ok) { outboxDel(it.op); S.retryN = 0; S.offToast = false; handleRes(r.res); continue; }
+        const tries = (it.tries || 0) + 1;
+        if (RETRYABLE_RE.test(r.error) && tries < RETRY_MAX_TRIES) {
+          outboxSet(outbox().map(x => x.op === it.op ? { ...x, tries } : x));
+          wait = true; break;
+        }
+        outboxDel(it.op);
         S.bgFail = true;
-        toast('השמירה לא הצליחה: ' + (e.message || e) + '. השינוי לא נשמר.', true);
+        toast('השמירה לא הצליחה (' + (it.msg || it.action) + '): ' + String(r.error).replace(/[.\s]+$/, '') + '. השינוי לא נשמר.', true);
       }
-    } finally {
-      S.inFlight.delete(item.op);
-      S.bgN--;
-      if (!S.bgN) {
-        setWho(false);
-        if (S.bgOffline) { /* מחכים לחיבור – בלי טעינה מחדש שתדרוס את מה שעל המסך */ }
-        else if (S.bgFail || S.bgReplayed) { S.bgFail = false; S.bgReplayed = false; reload(true); }
-        else if (!isTyping()) { render(); if (S.current) reopenCurrent(); }
-      }
+      if (wait) break;
     }
-  });
+  } finally {
+    S.pumping = false;
+    S.bgN = 0;
+    setWho(false);
+    if (wait) scheduleRetry();
+    else if (outbox().length) pump(); // נוסף שינוי ברגע האחרון
+    else {
+      S.bgOffline = false;
+      if (S.bgFail || S.bgReplayed) { S.bgFail = false; S.bgReplayed = false; reload(true); }
+      else if (!isTyping()) { render(); if (S.current) reopenCurrent(); }
+    }
+  }
 }
 /** שולח שוב שינויים שנשארו בטלפון. מחזיר true אם יש מה לשלוח. */
 function flushOutbox() {
-  if (S.bgN) return true;
-  let list = outbox();
-  const fresh = list.filter(x => Date.now() - x.at < OUTBOX_MAX_AGE);
-  if (fresh.length < list.length) {
-    toast((list.length - fresh.length) + ' שינויים ישנים מלפני יותר מיומיים לא נשלחו ונמחקו. כדאי לבדוק את התאריכים.', true);
-    outboxSet(fresh); list = fresh;
-  }
-  if (!list.length) { S.bgOffline = false; return false; }
-  S.bgOffline = false; S.bgReplayed = true;
-  list.forEach(sendOp);
+  if (S.pumping) return true;
+  expireOld();
+  if (!outbox().length) { S.bgOffline = false; return false; }
+  S.bgReplayed = true;
+  pump();
   return true;
 }
 window.addEventListener('online', () => flushOutbox());
@@ -230,6 +290,7 @@ function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padSta
 function toIso(disp) { const d = parseDate(disp); return d ? iso(d) : ''; }
 
 function buildRows() {
+  applyPending(); // שינויים שעוד ממתינים בתור – כדי שליד שנדחה ייעלם מהמסך מיד (14.12.26)
   const t = today0().getTime();
   S.rows = S.data.rows.map((values, i) => {
     const r = { row: S.data.firstRow + i, values };
@@ -246,7 +307,7 @@ function buildRows() {
     r.fresh = r.never && (r.due === 'none' || r.due === 'other');
     // נריה רואה מהרכישות רק פגישות (לא לקוחות ליווי/צמיחה) – בתצוגה בלבד; השכר והדשבורד מחושבים מכל השורות
     r.hidden = S.data.me === 'נריה' && !r.follow && v(r, 'G') !== 'רכש פגישה';
-    r.fp = [values[0], values[4], values[6], values[9]].join('|');
+    r.fp = fpOf(values);
     r.search = (values[0] + ' ' + values[1] + ' ' + values[3] + ' ' + values[4] + ' ' + values[5] + ' ' + values[8]).toLowerCase();
     return r;
   }).filter(r => !r.empty);
