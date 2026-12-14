@@ -1,7 +1,7 @@
 /* ---------- מצב ---------- */
 const S = {
   data: null, view: 'today', limit: 100, templates: null, current: null,
-  f: { who: 'me', stage: 'leads', status: 'פעיל', due: '', q: '' }
+  f: { who: 'me', stage: 'leads', status: 'פעיל', due: '', q: '', temp: '' }
 };
 // מפתחות פנימיים A..AQ (לא האות שבגליון): השרת מוצא כל עמודה לפי שם הכותרת ושולח את השורה בסדר הזה (18.11.26)
 const NCOLS = 43;
@@ -64,6 +64,7 @@ function applyPending() {
   const list = outbox(); if (!list.length) return;
   const ao = ci('AO');
   for (const it of list) {
+    crmApply(it); // חזרה עם שעה / חם-פושר-קר שעוד ממתינים (CRM, 14.12.26)
     if (!it.ch) continue;
     let vals = null;
     if (it.id) vals = S.data.rows.find(x => x && String(x[ao] || '').trim() === it.id);
@@ -76,15 +77,18 @@ function applyPending() {
     }
   }
 }
-function bgWrite(action, args, okMsg, changes) {
+/** extra (CRM, 14.12.26): {cb} = חזרה עם שעה ל-ID ({t, by} או null), {tp} = חם/פושר/קר (או null) – מוצגים מיד ונשמרים בתור */
+function bgWrite(action, args, okMsg, changes, extra) {
   const r = S.current;
   if (r) S.touchedId = S.currentId || r.row;
   const ch = {};
   if (changes) for (const [l, f] of Object.entries(changes)) ch[l] = typeof f === 'function' ? { add: f.line } : f;
   const op = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const item = { op, action, args: { ...args, _op: op }, at: Date.now(), msg: okMsg || action, id: args.id || '', row: args.row, fp: args.fp || '', ch };
+  if (extra && 'cb' in extra) item.cb = extra.cb;
+  if (extra && 'tp' in extra) item.tp = extra.tp;
   outboxSet([...outbox(), item]);
-  if (r && changes) patchRow({ row: r.row, values: r.values.slice() }); // patchRow → buildRows → applyPending מחיל את השינוי
+  if (r && (changes || extra)) patchRow({ row: r.row, values: r.values.slice() }); // patchRow → buildRows → applyPending מחיל את השינוי
   if (okMsg) toast(okMsg);
   pump();
 }
@@ -97,6 +101,7 @@ function expireOld() {
 }
 function handleRes(res) {
   if (!res) return;
+  crmPatch(res); // לפני patchRow: buildRows → applyPending יחיל שוב שינויים מאוחרים יותר שעוד ממתינים
   if (S.data) (res.rows || []).forEach(patchRow);
   if (res.conflicts && res.conflicts.length) toast('חלק מהשדות שונו בינתיים בגליון ולא נשמרו: ' + res.conflicts.join(', '), true);
   else if (res.warnings && res.warnings.length) toast(res.warnings.join('. '), true);
@@ -305,6 +310,9 @@ function buildRows() {
     r.never = r.isLead && r.active && neverContacted(values[8]); // אף אחד עוד לא דיבר איתו
     // ברשימת "עוד לא דיברו איתם" – רק אם אין תאריך חזרה (תאריך עתידי / היום / באיחור / מלאי – מופיע במקום שלו)
     r.fresh = r.never && (r.due === 'none' || r.due === 'other');
+    // CRM (14.12.26): הקשר האחרון לפי ההערות (ואם אין – J); ליד פעיל בלי קשר 7 ימים ומעלה = "לא דיברו שבוע"
+    r.lastTouch = lastTouch(values[8], values[9]);
+    r.stale = r.isLead && r.active && !!r.lastTouch && t - r.lastTouch >= STALE_DAYS * 86400000;
     // נריה רואה מהרכישות רק פגישות (לא לקוחות ליווי/צמיחה) – בתצוגה בלבד; השכר והדשבורד מחושבים מכל השורות
     r.hidden = S.data.me === 'נריה' && !r.follow && v(r, 'G') !== 'רכש פגישה';
     r.fp = fpOf(values);
@@ -426,12 +434,12 @@ function statusBadge(r) {
 }
 function leadItem(r) {
   const phone = v(r, 'E');
-  const cls = r.fresh ? 'fresh' : r.active && (r.due === 'overdue' || r.due === 'today') ? r.due : '';
+  const cls = isDueNow(r) ? 'now' : r.fresh ? 'fresh' : r.active && (r.due === 'overdue' || r.due === 'today') ? r.due : '';
   return `<div class="card lead ${cls}" data-id="${esc(v(r, 'AO'))}" onclick="openLead(${r.row})">
     <div class="main">
       <div class="name">${esc(v(r, 'A') || '(ללא שם)')}</div>
       <div class="sub">${esc(v(r, 'G'))} · ${esc(v(r, 'C'))}</div>
-      <div>${r.isService ? '<span class="badge orange">&#x1F6CE; פניית שירות</span>' : ''}${r.isLead && r.active && String(v(r, 'I')).includes('[נשלח קישור לקביעת פגישה') ? '<span class="badge orange">&#x1F4C5; נשלח קישור – הלקוח עוד לא קבע</span>' : ''}${freshBadge(r)}${statusBadge(r)}${dueBadge(r)}</div>
+      <div>${r.isService ? '<span class="badge orange">&#x1F6CE; פניית שירות</span>' : ''}${r.isLead && r.active && String(v(r, 'I')).includes('[נשלח קישור לקביעת פגישה') ? '<span class="badge orange">&#x1F4C5; נשלח קישור – הלקוח עוד לא קבע</span>' : ''}${freshBadge(r)}${statusBadge(r)}${dueBadge(r)}${cbBadge(r)}${r.active ? tempBadge(r) : ''}${staleBadge(r)}</div>
     </div>
     <div class="acts" onclick="event.stopPropagation()">
       ${phone ? `<a class="icon ph" href="tel:${esc(phone)}" onclick="return dial(this)" title="חיוג">${ICON.phone}</a>
@@ -474,7 +482,11 @@ function saveOrder() {
 }
 function jumpTo(id) { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 function viewToday() {
-  const mine = openWork().filter(r => v(r, 'C') === S.data.me);
+  // CRM (14.12.26): הגיע זמן החזרה שהבטחת → למעלה, בקבוצה נפרדת (לא מופיע שוב בשאר הקבוצות)
+  const nowRows = dueNowRows(), nowSet = new Set(nowRows.map(r => r.row));
+  S.nowSig = nowRows.map(r => r.row).join(',');
+  const mineAll = openWork().filter(r => v(r, 'C') === S.data.me);
+  const mine = mineAll.filter(r => !nowSet.has(r.row));
   // לידים שעוד לא דיברו איתם – למעלה, ובנפרד (לא מופיעים שוב בשאר הקבוצות)
   const fresh = manualSort(mine.filter(r => r.fresh));
   const rest = mine.filter(r => !r.fresh);
@@ -485,15 +497,17 @@ function viewToday() {
   const stock = rest.filter(r => r.due === 'stock').length;
   return `${S.data.canAssist ? asCard() : ''}<h2>היום של ${esc(S.data.me)}</h2>${clockCard()}
     <div class="stats">
+      ${nowRows.length ? `<div class="stat red" onclick="jumpTo('sec-now')"><b>${nowRows.length}</b><span>עכשיו – לחזור</span></div>` : ''}
       <div class="stat orange" onclick="jumpTo('sec-today')"><b>${tod.length}</b><span>להיום</span></div>
       <div class="stat red" onclick="jumpTo('sec-over')"><b>${over.length}</b><span>באיחור</span></div>
       ${fresh.length ? `<div class="stat purple" onclick="jumpTo('sec-fresh')"><b>${fresh.length}</b><span>עוד לא דיברו</span></div>` : ''}
-      <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='';S.f.q='';go('all')"><b>${mine.length}</b><span>לידים פתוחים שלי</span></div>
+      <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='';S.f.q='';go('all')"><b>${mineAll.length}</b><span>לידים פתוחים שלי</span></div>
       <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='stock';S.f.q='';go('all')"><b>${stock}</b><span>מלאי</span></div>
     </div>
     ${meetBanner()}
     ${S.data.canClients ? `<div class="row" style="margin:0 0 10px"><button class="btn light" onclick="openSvc()">&#x1F6CE; פניית שירות חדשה</button></div>` : ''}
     <div class="muted" style="margin:-2px 2px 8px">לסידור ידני: לחיצה ארוכה על ליד וגרירה. הסדר נשמר לך בלבד.</div>
+    ${nowRows.length ? `<h3 id="sec-now" class="nowh">&#x23F0; עכשיו – הבטחת לחזור (${nowRows.length})</h3><div class="nowgrp">${nowRows.map(leadItem).join('')}</div>` : ''}
     <h3 id="sec-today">להיום (${tod.length})</h3>${sortList(tod)}
     <h3 id="sec-over">באיחור (${over.length})</h3>${sortList(over)}
     ${fresh.length ? `<h3 id="sec-fresh" style="color:#6B2FD6">&#x1F44B; עוד לא דיברו איתם (${fresh.length})</h3>${sortList(fresh)}` : ''}
@@ -523,6 +537,8 @@ function filtered() {
     if (f.due === 'none' && r.due !== 'none') return false;
     if (f.due === 'stock' && r.due !== 'stock') return false;
     if (f.due === 'fresh' && !r.fresh) return false;
+    if (f.due === 'stale' && !r.stale) return false;
+    if (f.temp && (!r.isLead || tempOf(r) !== f.temp)) return false; // חם / פושר / קר (14.12.26)
     return true;
   });
   if (f.status === 'פעיל') rows.sort(byDue);
@@ -546,10 +562,11 @@ function viewAll() {
   const rows = filtered();
   return `<h2>כל השורות</h2>
     <div class="chips">${whoChips}</div>
+    <div class="chips">${[['', 'הכל'], ...TEMPS.map(x => [x, x])].map(([k, t]) => `<button class="chip ${(f.temp || '') === k ? 'on' : ''}" onclick="setF('temp','${k}')">${t}</button>`).join('')}</div>
     <div class="filters">
       <select onchange="setF('stage',this.value)">${opt('', 'כל השלבים', f.stage)}${opt('leads', 'לידים ופניות שירות', f.stage)}${opt('buys', 'רכישות בלבד', f.stage)}${(L.G || []).map(g => opt(g, g, f.stage)).join('')}</select>
       <select onchange="setF('status',this.value)">${opt('', 'כל המצבים', f.status)}${statuses.map(s => opt(s, s, f.status)).join('')}</select>
-      <select onchange="setF('due',this.value)">${opt('', 'כל תאריכי החזרה', f.due)}${opt('late', 'באיחור', f.due)}${opt('today', 'היום', f.due)}${opt('week', 'בשבוע הקרוב', f.due)}${opt('none', 'ללא תאריך', f.due)}${opt('stock', 'מלאי', f.due)}${opt('fresh', 'עוד לא דיברו איתם', f.due)}</select>
+      <select onchange="setF('due',this.value)">${opt('', 'כל תאריכי החזרה', f.due)}${opt('late', 'באיחור', f.due)}${opt('today', 'היום', f.due)}${opt('week', 'בשבוע הקרוב', f.due)}${opt('none', 'ללא תאריך', f.due)}${opt('stock', 'מלאי', f.due)}${opt('fresh', 'עוד לא דיברו איתם', f.due)}${opt('stale', 'לא דיברו שבוע', f.due)}</select>
       <input type="search" placeholder="חיפוש: שם, טלפון, מייל, הערות" value="${esc(f.q)}" oninput="S.f.q=this.value;clearTimeout(S.qt);S.qt=setTimeout(()=>{S.limit=100;document.getElementById('res').innerHTML=resList()},250)">
     </div>
     <div id="res">${resList(rows)}</div>`;
@@ -646,7 +663,7 @@ function viewDash() {
 
   const gap = '<div style="height:10px"></div>';
   return `<h2>דשבורד לידים</h2><div class="muted" style="margin:-4px 2px 8px">נכון ל־${new Date(S.loadedAt).toLocaleString('he-IL')}</div>
-    ${summary}${gap}${byProduct}${salesTable}${gap}<h3>בקרה חודשית</h3>${control}${gap}${conv}`;
+    ${summary}${gap}${byProduct}${salesTable}${gap}<h3>בקרה חודשית</h3>${control}${gap}${conv}${SOURCES_VIEWERS.includes(S.data.me) ? gap + sourcesTable() : ''}`;
 }
 
 
@@ -895,6 +912,224 @@ async function saveShift(id) {
   catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
 }
 
+/* ---------- CRM מכירתי (14.12.26, שמואל ונריה אישרו) ----------
+ * חזרה עם שעה (S.data.crm.cb: id → {t, by}), ענה / לא ענה, חם / פושר / קר (S.data.crm.tp: id → ידני),
+ * "לא דיברו שבוע", הצעד הבא בראש הכרטיס, ציר זמן של ההערות, ודשבורד מקורות. השרת: backend/Crm.js. */
+const STALE_DAYS = 7;
+const TEMPS = ['חם', 'פושר', 'קר'];
+const TEMP_CLS = { 'חם': 'hot', 'פושר': 'warm', 'קר': 'cold' };
+// ברירת מחדל לפי ערוץ השיווק (AE) – זהה ל-TEMP_BY_SOURCE בשרת. לקוח עבר (AL=כן) → חם. כל השאר → קר
+const TEMP_BY_SOURCE = {
+  'הפניה': 'חם', 'לקוח חוזר': 'חם', 'וובינר': 'חם', 'הרצאה': 'חם',
+  'תפוצת וואטסאפ': 'פושר', 'פנייה ישירה': 'פושר', 'אבחון כספים': 'פושר'
+};
+const SOURCES_VIEWERS = ['שמואל', 'נריה'];
+const NOANSWER_H = 3;
+function crm() {
+  if (!S.data.crm) S.data.crm = {};
+  if (!S.data.crm.cb) S.data.crm.cb = {};
+  if (!S.data.crm.tp) S.data.crm.tp = {};
+  return S.data.crm;
+}
+/** שינוי שממתין בתור → מוחל על נתוני ה-CRM שעל המסך */
+function crmApply(it) {
+  if (!it || !it.id || !S.data) return;
+  const c = crm();
+  if ('cb' in it) { if (it.cb) c.cb[it.id] = it.cb; else delete c.cb[it.id]; }
+  if ('tp' in it) { if (it.tp) c.tp[it.id] = it.tp; else delete c.tp[it.id]; }
+}
+/** תשובת השרת: {cb: {id, cb}} / {tp: {id, tp}} */
+function crmPatch(res) {
+  if (!S.data || !res) return;
+  const c = crm();
+  if (res.cb && res.cb.id) { if (res.cb.cb) c.cb[res.cb.id] = res.cb.cb; else delete c.cb[res.cb.id]; }
+  if (res.tp && res.tp.id) { if (res.tp.tp) c.tp[res.tp.id] = res.tp.tp; else delete c.tp[res.tp.id]; }
+  if ((res.cb || res.tp) && !(res.rows || []).length) { buildRows(); saveCache(); }
+}
+const cbOf = r => (r && r.active && S.data && S.data.crm && S.data.crm.cb && S.data.crm.cb[v(r, 'AO')]) || null;
+function tempDefault(r) { return v(r, 'AL') === 'כן' ? 'חם' : (TEMP_BY_SOURCE[v(r, 'AE')] || 'קר'); }
+function tempOf(r) { return (S.data.crm && S.data.crm.tp && S.data.crm.tp[v(r, 'AO')]) || tempDefault(r); }
+function noteDate(line) {
+  const m = String(line || '').trim().match(/^(\d{1,2})[./](\d{1,2})[./](\d{4}|\d{2})(?!\d)/);
+  if (!m) return null;
+  return new Date(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2] - 1, +m[1]);
+}
+/** התאריך האחרון בהערות (מילישניות), ואם אין – J */
+function lastTouch(notes, j) {
+  let best = 0; const lim = Date.now() + 86400000;
+  String(notes || '').split('\n').forEach(l => { const d = noteDate(l); if (d && d.getTime() > best && d.getTime() <= lim) best = d.getTime(); });
+  if (best) return best;
+  const jd = parseDate(j); return jd ? jd.getTime() : 0;
+}
+/** שיחה אחרונה + ניסיונות בלי מענה מאז ה"ענה" האחרון – נגזר מההערות */
+function callStats(notes) {
+  let last = 0, lastHuman = 0, noAns = 0, any = false;
+  String(notes || '').split('\n').forEach(l => {
+    const d = noteDate(l), t = d ? d.getTime() : 0;
+    if (l.includes('[שיחה: ענה]')) { noAns = 0; any = true; if (t > last) last = t; }
+    else if (l.includes('[לא ענה')) { noAns++; any = true; if (t > last) last = t; }
+    else if (t && !neverContacted(l) && t > lastHuman) lastHuman = t; // הערה של אדם (לפני שהיו כפתורי ענה/לא ענה)
+  });
+  return { last: last || lastHuman, noAns, fromCalls: any };
+}
+function daysAgo(t) { const n = Math.round((today0().getTime() - t) / 86400000); return n <= 0 ? 'היום' : n === 1 ? 'אתמול' : 'לפני ' + n + ' ימים'; }
+const pad2 = n => String(n).padStart(2, '0');
+function fmtCb(t) {
+  const d = new Date(t), hm = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), t0 = today0().getTime();
+  if (day === t0) return 'היום ' + hm;
+  if (day === t0 + 86400000) return 'מחר ' + hm;
+  return DAY_NAMES[d.getDay()] + ' ' + pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1) + ' ' + hm;
+}
+/** "לא ענה": עוד 3 שעות; אחרי 19:00, לפני 08:00 או בשישי-שבת → יום העבודה הבא (א'–ה') ב-10:00. זהה ל-noAnswerTime_ בשרת */
+function noAnswerTime(from) {
+  let d = new Date(from + NOANSWER_H * 3600000);
+  const wd = d.getDay(), work = wd !== 5 && wd !== 6;
+  if (work && d.getHours() >= 8 && d.getHours() * 60 + d.getMinutes() <= 19 * 60) return d.getTime();
+  if (work && d.getHours() < 8) return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 10, 0).getTime();
+  for (let i = 0; i < 7; i++) {
+    d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 10, 0);
+    if (d.getDay() !== 5 && d.getDay() !== 6) return d.getTime();
+  }
+  return d.getTime();
+}
+/** הצעד הבא: חזרה עם שעה → K → פגישה (L) → "לקבוע צעד הבא" */
+function nextStep(r) {
+  const cb = cbOf(r);
+  if (cb) return { txt: '&#x23F0; לחזור ' + esc(fmtCb(cb.t)), cls: cb.t <= Date.now() ? 'late' : '' };
+  const k = v(r, 'K');
+  if (k === 'מלאי') return { txt: 'מלאי', cls: '' };
+  if (r.kTime !== null && r.kTime !== undefined) return { txt: 'לחזור ב-' + esc(k), cls: r.due === 'overdue' ? 'late' : '' };
+  const meet = v(r, 'G') === 'רכש פגישה' ? r : (r.isLead && v(r, 'H') === 'נמכר' ? leadPurchase(r) : null);
+  if (meet && v(meet, 'L')) return { txt: '&#x1F4C5; פגישה ב-' + esc(v(meet, 'L')), cls: '' };
+  return { txt: 'לקבוע צעד הבא', cls: 'none' };
+}
+const isDueNow = r => { const cb = cbOf(r); return !!cb && cb.t <= Date.now(); };
+/** קבוצת "עכשיו – הבטחת לחזור": ליד שלי (או שאני קבעתי לו חזרה) שהגיע זמן החזרה שלו */
+function dueNowRows() {
+  const me = S.data.me;
+  return openWork().filter(r => { const cb = cbOf(r); return cb && cb.t <= Date.now() && (v(r, 'C') === me || cb.by === me); })
+    .sort((a, b) => cbOf(a).t - cbOf(b).t);
+}
+function cbBadge(r) {
+  const cb = cbOf(r); if (!cb) return '';
+  return `<span class="badge ${cb.t <= Date.now() ? 'red' : 'orange'}">&#x23F0; ${esc(fmtCb(cb.t))}</span>`;
+}
+const tempBadge = r => r.isLead ? `<span class="badge ${TEMP_CLS[tempOf(r)]}">${tempOf(r)}</span>` : '';
+const staleBadge = r => r.stale ? '<span class="badge red">לא דיברו שבוע</span>' : '';
+/* כרטיס: מקור · חם/פושר/קר · הצעד הבא, ומתחת שיחה אחרונה + ענה / לא ענה */
+function crmHead(r) {
+  if (!r.follow) return '';
+  const ns = nextStep(r), cs = callStats(v(r, 'I')), tp = tempOf(r), manual = S.data.crm && S.data.crm.tp && S.data.crm.tp[v(r, 'AO')];
+  const temps = r.isLead ? `<span class="tchips">${TEMPS.map(x => `<button class="tchip ${TEMP_CLS[x]} ${x === tp ? 'on' : ''}" onclick="setTemp('${x}')">${x}</button>`).join('')}${manual ? `<button class="tchip" title="חזרה לברירת המחדל לפי המקור" onclick="setTemp('')">&#x21BA;</button>` : ''}</span>` : '';
+  const callLine = cs.last ? `שיחה אחרונה: ${daysAgo(cs.last)}` : 'עוד לא נרשמה שיחה';
+  return `<div class="card crmhead">
+    <div class="crmline"><span class="badge">מקור: ${esc(v(r, 'AE') || 'לא ידוע')}</span>${temps}<span class="nextstep ${ns.cls}">הצעד הבא: <b>${ns.txt}</b></span></div>
+    ${r.stale ? `<div class="stale">&#x26A0; לא דיברו שבוע – הקשר האחרון ${daysAgo(r.lastTouch)}</div>` : ''}
+    <div class="muted" style="margin-top:6px">${callLine}${cs.noAns ? ` · <b style="color:#c62828">${cs.noAns} ניסיונות בלי מענה</b>` : ''}</div>
+    ${r.active ? `<div class="row" style="margin-top:8px"><button class="btn teal" onclick="callResult(true)">&#x2713; ענה</button>
+      <button class="btn light danger" onclick="callResult(false)">&#x2717; לא ענה</button>
+      <span class="muted" style="font-size:12px">אחרי שיחה. מה שכתוב בתיבת ההערה נרשם יחד. "לא ענה" קובע חזרה בעוד ${NOANSWER_H} שעות</span></div>` : ''}
+  </div>`;
+}
+/* "חזור אליו" עם שעה – בתוך כרטיס תאריך החזרה */
+function callbackBox(r) {
+  if (!r.active) return '';
+  const cb = cbOf(r);
+  const pre = cb ? (() => { const d = new Date(cb.t); return iso(d) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); })() : '';
+  return `<label>&#x23F0; חזור אליו בשעה${cb ? ` (כרגע: <b>${esc(fmtCb(cb.t))}</b>${cb.by && cb.by !== S.data.me ? ' · נקבע ע"י ' + esc(cb.by) : ''})` : ''}</label>
+    <div class="row"><button class="btn light" onclick="callIn(60)">בעוד שעה</button><button class="btn light" onclick="callIn(120)">בעוד שעתיים</button>
+      <button class="btn light" onclick="callTomorrow10()">מחר ב-10:00</button>
+      ${cb ? `<button class="btn ghost" onclick="setCall(0)">ביטול החזרה</button>` : ''}</div>
+    <div class="row" style="margin-top:6px"><input type="datetime-local" id="cbAt" style="max-width:230px" value="${pre}">
+      <button class="btn" onclick="callPick()">&#x2713; קבע</button></div>
+    <div class="muted" style="font-size:12px;margin:2px 0 10px">נקבעת גם תזכורת ביומן Google בשעה הזו, ותאריך החזרה מתעדכן.</div>`;
+}
+function setCall(t) {
+  const r = S.current; if (!r) return;
+  if (!v(r, 'AO')) return toast('לשורה אין ID – פנה לשמואל', true);
+  t = t || 0;
+  bgWrite('setCall', { ...ref(), t }, t ? 'חזרה נקבעה: ' + fmtCb(t) : 'החזרה בוטלה', t ? { K: dispDate(iso(new Date(t))) } : null, { cb: t ? { t, by: S.data.me } : null });
+  openLead(S.current.row, true);
+}
+function callIn(min) { setCall(Math.ceil((Date.now() + min * 60000) / 300000) * 300000); } // מעוגל ל-5 דקות
+function callTomorrow10() { const d = addDays(today0(), 1); d.setHours(10, 0, 0, 0); setCall(d.getTime()); }
+function callPick() {
+  const val = (document.getElementById('cbAt') || {}).value;
+  if (!val) return toast('בחר תאריך ושעה', true);
+  const t = new Date(val).getTime();
+  if (!t || t < Date.now() - 60000) return toast('המועד כבר עבר', true);
+  setCall(t);
+}
+function callResult(answered) {
+  const r = S.current; if (!r) return;
+  const ta = document.getElementById('note'), text = ta ? ta.value.trim() : '';
+  const head = stampNow() + ' ' + S.data.me + ': ';
+  if (answered) {
+    bgWrite('callResult', { ...ref(), answered: true, text }, 'נרשם: ענה. עכשיו קבע את הצעד הבא', { I: addLine(head + '[שיחה: ענה]' + (text ? ' ' + text : '')) }, { cb: null });
+  } else {
+    const n = callStats(v(r, 'I')).noAns + 1, t = noAnswerTime(Date.now());
+    const ch = { I: addLine(head + '[לא ענה – ניסיון ' + n + ']' + (text ? ' ' + text : '')) };
+    if (r.active) ch.K = dispDate(iso(new Date(t)));
+    bgWrite('callResult', { ...ref(), answered: false, text, t, n }, 'נרשם: לא ענה (ניסיון ' + n + ')' + (r.active ? '. חזרה ' + fmtCb(t) : ''), ch, r.active ? { cb: { t, by: S.data.me } } : undefined);
+  }
+  const d = restore(DRAFT_KEY) || {}; delete d[S.currentId + ':note']; store(DRAFT_KEY, d);
+  openLead(S.current.row, true);
+  if (answered) {
+    const c = document.getElementById('nextCard');
+    if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.style.outline = '3px solid #F29900'; setTimeout(() => { c.style.outline = ''; }, 2500); }
+  }
+}
+function setTemp(temp) {
+  if (!S.current || !v(S.current, 'AO')) return toast('לשורה אין ID – פנה לשמואל', true);
+  bgWrite('setTemp', { ...ref(), temp }, temp ? 'סומן ' + temp : 'חזר לברירת המחדל לפי המקור', null, { tp: temp || null });
+  openLead(S.current.row, true);
+}
+/* ציר זמן של ההערות (I), מהחדשה לישנה */
+const NOTE_RE = /^(\d{1,2}[./]\d{1,2}[./](?:\d{4}|\d{2}))(?!\d)\s*(?:([^:\n]{1,30}):\s*)?(.*)$/;
+function parseNotes(notes) {
+  const out = [];
+  String(notes || '').split('\n').forEach(raw => {
+    const line = raw.trim(); if (!line) return;
+    const m = line.match(NOTE_RE);
+    if (m) out.push({ ds: m[1], who: (m[2] || '').trim(), text: m[3] });
+    else if (line.startsWith('[') || !out.length) out.push({ ds: '', who: '', text: line }); // שורת מערכת בלי תאריך, למשל [תאריך חזרה שהוסר]
+    else out[out.length - 1].text += '\n' + line; // המשך של ההערה הקודמת
+  });
+  return out;
+}
+function timelineHtml(notes) {
+  const items = parseNotes(notes);
+  if (!items.length) return '<span class="muted">אין עדיין הערות</span>';
+  return '<div class="tl">' + items.reverse().map(x => {
+    const sys = /^\[/.test(x.text.trim());
+    return `<div class="tl-i${sys ? ' sys' : ''}"><div class="tl-d">${x.ds ? esc(x.ds) : 'בלי תאריך'}${x.who ? ' · ' + esc(x.who) : ''}</div><div class="tl-t">${esc(x.text)}</div></div>`;
+  }).join('') + '</div>';
+}
+/* דשבורד מקורות: 90 הימים האחרונים לפי J – לידים, כמה הגיעו ל"רכש פגישה", אחוז המרה */
+function sourcesTable() {
+  const from = today0().getTime() - 90 * 86400000;
+  const jT = r => { const d = parseDate(v(r, 'J')); return d ? d.getTime() : 0; };
+  const notTest = r => !v(r, 'A').startsWith('בדיקה');
+  const leads = S.rows.filter(r => r.isLead && notTest(r) && jT(r) >= from);
+  const buys = S.rows.filter(r => v(r, 'G') === 'רכש פגישה' && notTest(r));
+  const conv = r => buys.some(b => jT(b) >= jT(r) && sameClient(b, r)) || (v(r, 'H') === 'נמכר' && v(r, 'G') === 'ליד פגישה');
+  const by = {};
+  leads.forEach(r => { const k = v(r, 'AE') || '(ללא מקור)'; const o = by[k] || (by[k] = { n: 0, c: 0 }); o.n++; if (conv(r)) o.c++; });
+  const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '—';
+  const keys = Object.keys(by).sort((a, b) => by[b].n - by[a].n || (a < b ? -1 : 1));
+  const tot = keys.reduce((s, k) => ({ n: s.n + by[k].n, c: s.c + by[k].c }), { n: 0, c: 0 });
+  const rows = keys.map(k => [esc(k), by[k].n, by[k].c, pct(by[k].c, by[k].n)]);
+  rows.push(['<b>סה"כ</b>', `<b>${tot.n}</b>`, `<b>${tot.c}</b>`, `<b>${pct(tot.c, tot.n)}</b>`]);
+  return `<h3>מקורות לידים – 90 הימים האחרונים</h3><div class="muted" style="margin:-4px 2px 6px">לפי תאריך התחלה (J). "הגיעו לרכש פגישה" = יש לאותו לקוח (טלפון/מייל) שורת "רכש פגישה" מאותו יום ואילך.</div>` +
+    (leads.length ? table(['מקור', 'לידים', 'הגיעו לרכש פגישה', 'אחוז המרה'], rows, { totalLast: true }) : '<div class="card muted">אין לידים ב-90 הימים האחרונים</div>');
+}
+/* כשמגיע זמן של חזרה – המסך "היום" מתעדכן לבד */
+setInterval(() => {
+  if (!S.data || !S.rows || S.view !== 'today' || S.current || isTyping()) return;
+  if (dueNowRows().map(r => r.row).join(',') !== S.nowSig) render();
+}, 30 * 1000);
+
 /* ---------- כרטיס ליד ---------- */
 function rowByNum(n) { return S.rows.find(r => r.row === n); }
 function openLead(n, keepScroll) {
@@ -950,6 +1185,7 @@ function leadPanel(r) {
   const toSun = (7 - today0().getDay()) % 7 || 7;
   const quick = [['היום', 0], ['מחר', 1], ['3 ימים', 3], ['ראשון הקרוב', toSun], ['שבוע', 7], ['שבועיים', 14], ['חודש', 30]];
   return `<div class="top"><button class="btn ghost" onclick="closeLead()">&#x2192; חזרה</button><h2>${esc(v(r, 'A') || '(ללא שם)')}</h2></div>
+  ${crmHead(r)}
   ${r.never ? `<div class="card" style="background:#F3EDFF;border-color:#B79CF0;color:#4A1FA0"><b>&#x1F44B; עוד אף אחד לא יצר קשר עם הליד הזה.</b> זה הזמן להתקשר. אחרי השיחה רושמים הערה, והסימון יורד.</div>` : ''}
   <div class="card">
     <div>${statusBadge(r)}<span class="badge">${esc(v(r, 'G'))}</span><span class="badge">מטפל: ${esc(C || '—')}</span>${dueBadge(r)}</div>
@@ -974,6 +1210,7 @@ function leadPanel(r) {
   ${recCard(r)}
 
   <div class="card" id="nextCard">
+    ${r.follow ? callbackBox(r) : ''}
     <label>תאריך חזרה${v(r, 'K') ? ' (כרגע: ' + esc(v(r, 'K')) + ')' : ''}</label>
     <div id="nextUnsaved" style="display:none;color:#c00;font-weight:bold;margin-bottom:4px">&#x26A0; התאריך שבחרת עוד לא נשמר – לחץ "✓ אישור"</div>
     <div class="row">${quick.map(([t, d]) => `<button class="btn light" onclick="setNext('${iso(addDays(today0(), d))}')">${t}</button>`).join('')}
@@ -1007,7 +1244,7 @@ function leadPanel(r) {
 
   <div class="card"><div class="row" style="justify-content:space-between"><label style="margin:0">סיכום שיחה / הערות</label>
     <button class="btn ghost" style="padding:4px 10px" onclick="editNotes()" title="עריכת הסיכום">&#x270F; עריכה</button></div>
-    <div id="notesBox"><div class="notes">${esc(v(r, 'I')) || '<span class="muted">אין עדיין הערות</span>'}</div></div></div>
+    <div id="notesBox">${timelineHtml(v(r, 'I'))}</div></div>
 
   ${rel.length ? `<h3>שורות נוספות של אותו לקוח (${rel.length})</h3>${rel.map(leadItem).join('')}` : ''}
 
@@ -1296,7 +1533,7 @@ function pickNext(isoVal) {
 }
 async function setNext(value) {
   if (value === undefined) return;
-  bgWrite('setNext', { ...ref(), value }, value ? 'תאריך החזרה נקבע' : 'תאריך החזרה נוקה', { K: dispDate(value) });
+  bgWrite('setNext', { ...ref(), value }, value ? 'תאריך החזרה נקבע' : 'תאריך החזרה נוקה', { K: dispDate(value) }, { cb: null }); // תאריך חדש מחליף חזרה עם שעה
   openLead(S.current.row, true);
 }
 async function setStatus(status) {
@@ -1311,7 +1548,7 @@ async function setStatus(status) {
     reason = res.text; free = !!res.free;
   }
   // בליד הקטגוריה ב"סיבת סיום" נקבעת בשרת – מגיעה עם השורה המעודכנת
-  bgWrite('setStatus', { ...ref(), status, reason, ...(free ? { free: true } : {}) }, 'המצב עודכן', status === 'סיום' && reason && !free ? { H: status, AQ: reason } : { H: status });
+  bgWrite('setStatus', { ...ref(), status, reason, ...(free ? { free: true } : {}) }, 'המצב עודכן', status === 'סיום' && reason && !free ? { H: status, AQ: reason } : { H: status }, status !== 'פעיל' ? { cb: null } : undefined);
   openLead(S.current.row, true);
 }
 
