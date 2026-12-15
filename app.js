@@ -1670,20 +1670,30 @@ function growthMenu() {
   const box = document.getElementById('growthBox'); if (!box) return;
   if (box.innerHTML) { box.innerHTML = ''; return; }
   const r = S.current, phone = v(r, 'E'), email = clientEmail(r);
-  box.innerHTML = `<div class="row" style="margin-top:6px;align-items:center"><span class="muted">לשלוח ללקוח את הדף כקובץ PDF:</span>
-    ${phone ? `<button class="btn light" style="color:#128C7E" onclick="growthWa()">${ICON.wa} וואטסאפ</button>` : ''}
-    ${email ? `<button class="btn light" onclick="growthMail()">&#x2709; מייל (${esc(email)})</button>` : '<span class="muted">אין מייל בשורה</span>'}
-    <a class="btn ghost" href="${GROWTH_PDF}" target="_blank">צפייה בדף</a></div>`;
+  // וואטסאפ בשני שלבים (שמואל 15.12.26: "אין לי דרך לבחור את השיחה אם לא התכתבתי איתו"):
+  // 1. פותחים את השיחה עם הלקוח ושולחים את המשפט – עכשיו השיחה ראשונה ברשימה. 2. חוזרים לאפליקציה ומצרפים את הקובץ – בוחרים את השיחה הראשונה.
+  box.innerHTML = `<div style="margin-top:6px"><div class="muted">לשלוח ללקוח את הדף כקובץ PDF:</div>
+    ${phone ? `<div class="row" style="margin-top:6px;align-items:center"><span class="muted">וואטסאפ:</span>
+      <button class="btn light" style="color:#128C7E" onclick="growthWaOpen()">${ICON.wa} 1. פתח שיחה ושלח את ההודעה</button>
+      <button class="btn light" style="color:#128C7E" onclick="growthWa()">&#x1F4CE; 2. צרף את הקובץ</button></div>
+      <div class="muted" style="font-size:12px">אחרי שלב 1 חוזרים לאפליקציה ולוחצים 2. ב-WhatsApp בוחרים את השיחה הראשונה ברשימה – זה הלקוח.</div>` : ''}
+    <div class="row" style="margin-top:6px">${email ? `<button class="btn light" onclick="growthMail()">&#x2709; מייל עם הקובץ (${esc(email)})</button>` : '<span class="muted">אין מייל בשורה</span>'}
+    <a class="btn ghost" href="${GROWTH_PDF}" target="_blank">צפייה בדף</a></div></div>`;
   S.growthFile = null;
   S.growthLoad = fetch(GROWTH_PDF, { cache: 'no-cache' }).then(x => { if (!x.ok) throw new Error('הקובץ לא נטען'); return x.blob(); })
     .then(b => (S.growthFile = new File([b], GROWTH_NAME, { type: 'application/pdf' }))).catch(() => null);
+}
+function growthWaOpen() {
+  const r = S.current; if (!r) return;
+  S.growthOpened = S.currentId; // שלב 1 נעשה – בשלב 2 הקובץ יוצא בלי לחזור על המשפט
+  waSend(v(r, 'E'), GROWTH_TEXT);
 }
 async function growthWa() {
   const r = S.current; if (!r) return;
   const f = S.growthFile || await S.growthLoad;
   if (f && navigator.canShare && navigator.canShare({ files: [f] })) {
     try {
-      await navigator.share({ files: [f], text: GROWTH_TEXT });
+      await navigator.share(S.growthOpened === S.currentId ? { files: [f] } : { files: [f], text: GROWTH_TEXT });
     } catch (e) { if (e && e.name === 'AbortError') return; return toast('השיתוף לא הצליח: ' + (e.message || e), true); }
     const text = '[נשלח דף מעטפת צמיחה בוואטסאפ]';
     bgWrite('addNote', { ...ref(), text }, 'נרשם בהערות', { I: addLine(stampNow() + ' ' + S.data.me + ': ' + text) });
