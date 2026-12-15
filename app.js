@@ -924,7 +924,7 @@ const TEMP_BY_SOURCE = {
   'תפוצת וואטסאפ': 'פושר', 'פנייה ישירה': 'פושר', 'אבחון כספים': 'פושר'
 };
 const SOURCES_VIEWERS = ['שמואל', 'נריה'];
-const NOANSWER_H = 3;
+const NOANSWER_H = 1;
 function crm() {
   if (!S.data.crm) S.data.crm = {};
   if (!S.data.crm.cb) S.data.crm.cb = {};
@@ -981,7 +981,7 @@ function fmtCb(t) {
   if (day === t0 + 86400000) return 'מחר ' + hm;
   return DAY_NAMES[d.getDay()] + ' ' + pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1) + ' ' + hm;
 }
-/** "לא ענה": עוד 3 שעות; אחרי 19:00, לפני 08:00 או בשישי-שבת → יום העבודה הבא (א'–ה') ב-10:00. זהה ל-noAnswerTime_ בשרת */
+/** "לא ענה": עוד שעה (15.12.26, היה 3); אחרי 19:00, לפני 08:00 או בשישי-שבת → יום העבודה הבא (א'–ה') ב-10:00. זהה ל-noAnswerTime_ בשרת */
 function noAnswerTime(from) {
   let d = new Date(from + NOANSWER_H * 3600000);
   const wd = d.getDay(), work = wd !== 5 && wd !== 6;
@@ -1029,7 +1029,7 @@ function crmHead(r) {
     <div class="muted" style="margin-top:6px">${callLine}${cs.noAns ? ` · <b style="color:#c62828">${cs.noAns} ניסיונות בלי מענה</b>` : ''}</div>
     ${r.active ? `<div class="row" style="margin-top:8px"><button class="btn teal" onclick="callResult(true)">&#x2713; ענה</button>
       <button class="btn light danger" onclick="callResult(false)">&#x2717; לא ענה</button>
-      <span class="muted" style="font-size:12px">אחרי שיחה. מה שכתוב בתיבת ההערה נרשם יחד. "לא ענה" קובע חזרה בעוד ${NOANSWER_H} שעות</span></div>` : ''}
+      <span class="muted" style="font-size:12px">אחרי שיחה. מה שכתוב בתיבת ההערה נרשם יחד. "לא ענה" קובע חזרה בעוד שעה</span></div>` : ''}
   </div>`;
 }
 /* "חזור אליו" עם שעה – בתוך כרטיס תאריך החזרה */
