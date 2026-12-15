@@ -1749,7 +1749,7 @@ function ddmm(isoD) { const [y, m, d] = isoD.split('-'); return d + '.' + m + '.
 async function sendBookLink() {
   const r = S.current; if (!r) return;
   const price = S.bookPrice || 'half';
-  if (!confirm(`לשלוח ל${v(r, 'A')} קישור לבחירת מועד בעצמו (${price === 'half' ? '500 ₪ (50%)' : 'מחיר מלא'})?`)) return;
+  if (!confirm(`לשלוח ל${v(r, 'A')} קישור לבחירת מועד בעצמו (${PRICE_LBL(price)})?`)) return;
   const w = waBiz() ? null : window.open('about:blank', '_blank'); // נפתח כבר עכשיו, כדי שהדפדפן לא יחסום
   let res;
   try { res = await writeCall('sendBookLink', { ...ref(), price }, 'הקישור מוכן – נרשם מעקב בליד'); }
@@ -1759,9 +1759,10 @@ async function sendBookLink() {
   else if (w && !w.closed) w.location.href = url; else window.open(url, '_blank');
   openLead(r.row, true);
 }
+const PRICE_LBL = p => p === 'half' ? '500 ₪ (50%)' : p === 'free' ? 'ללא עלות' : 'מחיר מלא';
 function setBookPrice(p) {
   S.bookPrice = p;
-  ['half', 'full'].forEach(x => { const b = document.getElementById('bp_' + x); if (b) b.className = 'btn ' + (x === p ? 'on' : 'light'); });
+  ['half', 'full', 'free'].forEach(x => { const b = document.getElementById('bp_' + x); if (b) b.className = 'btn ' + (x === p ? 'on' : 'light'); });
 }
 function bookingCard(r) {
   S.bookMode = '';
@@ -1771,7 +1772,8 @@ function bookingCard(r) {
     ${r.isLead ? `<div class="muted" style="margin-bottom:6px">קביעת מועד מכאן פותחת אוטומטית שורת "רכש פגישה" (לא שולם), והליד מסומן "נמכר".</div>
     <div class="row"><span class="muted">מחיר:</span>
       <button class="btn ${S.bookPrice === 'half' ? 'on' : 'light'}" id="bp_half" onclick="setBookPrice('half')">500 ₪ (50%)</button>
-      <button class="btn ${S.bookPrice === 'full' ? 'on' : 'light'}" id="bp_full" onclick="setBookPrice('full')">מחיר מלא</button></div>` : ''}
+      <button class="btn ${S.bookPrice === 'full' ? 'on' : 'light'}" id="bp_full" onclick="setBookPrice('full')">מחיר מלא</button>
+      <button class="btn ${S.bookPrice === 'free' ? 'on' : 'light'}" id="bp_free" onclick="setBookPrice('free')">ללא עלות</button></div>` : ''}
     <div class="row"><span class="muted">סוג הפגישה:</span>
       <button class="btn light" id="bm_zoom" onclick="setBookMode('zoom')">זום</button>
       <button class="btn light" id="bm_front" onclick="setBookMode('front')">פרונטלי</button>
@@ -1904,7 +1906,7 @@ async function pickSlot(date, time) {
   if (!S.bookMode) return toast('בחר קודם זום או פרונטלי', true);
   const r = S.current, mode = S.bookMode === 'zoom' ? 'בזום' : 'פרונטלית במשרד';
   const again = S.slots && S.slots.booked;
-  const priceTxt = r.isLead ? `\nמחיר: ${S.bookPrice === 'half' ? '500 ₪ (50%)' : 'מחיר מלא'} – עוד לא שולם.\nתיפתח אוטומטית שורת "רכש פגישה", הליד יסומן "נמכר", ותישלח הודעה לאפרים ולנריה.` : '';
+  const priceTxt = r.isLead ? `\nמחיר: ${PRICE_LBL(S.bookPrice)}${S.bookPrice === 'free' ? ' – בלי קישור תשלום ובלי גבייה' : ' – עוד לא שולם'}.\nתיפתח אוטומטית שורת "רכש פגישה", הליד יסומן "נמכר", ותישלח הודעה לאפרים ולנריה.` : '';
   if (!confirm(`${again ? 'לשנות את מועד הפגישה' : 'לקבוע פגישה'} של ${v(r, 'A')} עם אפרים\nל${ddmm(date)} בשעה ${time}, ${mode}?${priceTxt}\n\n${v(r, 'A').trim().startsWith('בדיקה') ? 'שורת בדיקה: הזימון ייכנס רק ליומן של שמואל, בלי מוזמנים.' : 'הזימון יישלח במייל לאפרים, לנריה' + (v(r, 'D').includes('@') ? ' וללקוח' : '') + '.'}`)) return;
   // מליד (30.11.26): השרת פותח שורת "רכש פגישה" וקובע עליה. אחר כך עוברים לשורת הרכש החדשה
   const res = r.isLead
