@@ -1950,7 +1950,9 @@ function fieldsForm(r) {
 }
 async function saveFields() {
   const changes = {};
-  document.querySelectorAll('#panel [data-c]').forEach(el => {
+  // רק שדות טופס של עמודות (באג 15.12.26: כפתורי "מי מטפל" של פניית שירות נשלחו כעמודה "שמואל")
+  document.querySelectorAll('#panel :is(input,select,textarea)[data-c]').forEach(el => {
+    if (!/^[A-Z]{1,2}$/.test(el.dataset.c || '')) return;
     const old = el.dataset.old, val = el.value;
     const same = el.dataset.date ? toIso(old) === val : old === val;
     if (!same) changes[el.dataset.c] = { old, value: val };
@@ -2163,7 +2165,7 @@ function serviceNewCard(r) {
     <div class="muted" style="margin:6px 0">שורה חדשה בשלב "פניית שירות" עם פרטי הלקוח. מופיעה במסך "היום" של המטפל, עם תאריך חזרה וסיכום, עד שמסמנים "טופל".</div>
     <label>במה מדובר? *</label><textarea id="svcNote" placeholder="למשל: שאלה על חשבונית, ביקש לדבר עם היועץ…"></textarea>
     <div class="row" style="margin-top:6px"><span class="muted">מי מטפל:</span>
-      ${S.data.handlers.map(h => `<button class="btn light${h === S.data.me ? ' on' : ''} svcC" data-c="${esc(h)}" onclick="document.querySelectorAll('.svcC').forEach(b=>b.classList.toggle('on',b===this))">${esc(h)}</button>`).join('')}</div>
+      ${S.data.handlers.map(h => `<button class="btn light${h === S.data.me ? ' on' : ''} svcC" data-h="${esc(h)}" onclick="document.querySelectorAll('.svcC').forEach(b=>b.classList.toggle('on',b===this))">${esc(h)}</button>`).join('')}</div>
     <div class="row" style="margin-top:6px"><span class="muted">תאריך חזרה:</span>
       ${q.map(([t, d]) => `<button class="btn light" onclick="document.getElementById('svcK').value='${iso(addDays(today0(), d))}'">${t}</button>`).join('')}
       <input type="date" id="svcK" value="${iso(addDays(today0(), 1))}" style="max-width:170px"></div>
@@ -2175,7 +2177,7 @@ async function serviceNew() {
   const on = document.querySelector('.svcC.on'), K = document.getElementById('svcK').value;
   if (!note) return toast('כתוב במה מדובר בפנייה', true);
   if (!on) return toast('בחר מי מטפל', true);
-  const res = await writeCall('service', { ...ref(), note, C: on.dataset.c, K }, 'נפתחה פניית שירות');
+  const res = await writeCall('service', { ...ref(), note, C: on.dataset.h, K }, 'נפתחה פניית שירות');
   if (res.newRow) openLead(res.newRow);
 }
 /* ---------- פניית שירות מהירה + הכתבה קולית (אפרים, 25.11.26) ----------
