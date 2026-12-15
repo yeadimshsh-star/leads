@@ -1200,6 +1200,8 @@ function leadPanel(r) {
       ${phone2 ? `<a class="btn ghost" href="tel:${esc(phone2)}" onclick="return dial(this)">${ICON.phone} ${esc(phone2)}</a>` : ''}
       ${email ? `<a class="btn ghost" href="mailto:${esc(email)}" target="_blank">&#x2709; ${esc(email)}</a>` : ''}
     </div>
+    <div class="row" style="margin-top:8px"><button class="btn light" onclick="growthMenu()">&#x1F4C4; דף מעטפת צמיחה</button></div>
+    <div id="growthBox"></div>
     <div id="tpls"></div>
   </div>
 
@@ -1656,6 +1658,47 @@ async function transfer(to) {
   if (!confirm((S.current.follow ? 'להעביר את ' + v(S.current, 'A') + ' לטיפול ' : 'להחליף את היועץ של ' + v(S.current, 'A') + ' ל') + to + '?')) return;
   bgWrite('transfer', { ...ref(), to }, (S.current.follow ? 'הליד הועבר ל' : 'היועץ הוחלף ל') + to, { C: to });
   openLead(S.current.row, true);
+}
+
+/* ---------- דף מעטפת צמיחה עסקית כ-PDF (שמואל, 15.12.26) ----------
+ * WhatsApp: הקובץ נטען מראש כשנפתחות האפשרויות, ובלחיצה – חלון השיתוף של הטלפון (בוחרים WhatsApp ואת השיחה). נשלח מהמספר של המטפל, כקובץ.
+ * מייל: השרת שולח עם ה-PDF מצורף (growthMail). בשתי הדרכים נרשמת הערה בליד. */
+const GROWTH_PDF = 'https://yeadimshsh-star.github.io/leads/growth.pdf';
+const GROWTH_NAME = 'מעטפת צמיחה עסקית - יעדים.pdf';
+const GROWTH_TEXT = 'בהמשך לשיחתנו, מצרף לך פה את הדף מידע על מעטפת צמיחה עסקית.';
+function growthMenu() {
+  const box = document.getElementById('growthBox'); if (!box) return;
+  if (box.innerHTML) { box.innerHTML = ''; return; }
+  const r = S.current, phone = v(r, 'E'), email = clientEmail(r);
+  box.innerHTML = `<div class="row" style="margin-top:6px;align-items:center"><span class="muted">לשלוח ללקוח את הדף כקובץ PDF:</span>
+    ${phone ? `<button class="btn light" style="color:#128C7E" onclick="growthWa()">${ICON.wa} וואטסאפ</button>` : ''}
+    ${email ? `<button class="btn light" onclick="growthMail()">&#x2709; מייל (${esc(email)})</button>` : '<span class="muted">אין מייל בשורה</span>'}
+    <a class="btn ghost" href="${GROWTH_PDF}" target="_blank">צפייה בדף</a></div>`;
+  S.growthFile = null;
+  S.growthLoad = fetch(GROWTH_PDF, { cache: 'no-cache' }).then(x => { if (!x.ok) throw new Error('הקובץ לא נטען'); return x.blob(); })
+    .then(b => (S.growthFile = new File([b], GROWTH_NAME, { type: 'application/pdf' }))).catch(() => null);
+}
+async function growthWa() {
+  const r = S.current; if (!r) return;
+  const f = S.growthFile || await S.growthLoad;
+  if (f && navigator.canShare && navigator.canShare({ files: [f] })) {
+    try {
+      await navigator.share({ files: [f], text: GROWTH_TEXT });
+    } catch (e) { if (e && e.name === 'AbortError') return; return toast('השיתוף לא הצליח: ' + (e.message || e), true); }
+    const text = '[נשלח דף מעטפת צמיחה בוואטסאפ]';
+    bgWrite('addNote', { ...ref(), text }, 'נרשם בהערות', { I: addLine(stampNow() + ' ' + S.data.me + ': ' + text) });
+    return;
+  }
+  // מחשב / דפדפן בלי שיתוף קבצים: מורידים את הקובץ ופותחים את השיחה – מצרפים את הקובץ שירד
+  if (f) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = GROWTH_NAME; document.body.appendChild(a); a.click(); a.remove(); }
+  toast('במכשיר הזה אי אפשר לשתף קובץ ישירות. הקובץ ירד – צרף אותו בשיחה שנפתחת.', true);
+  waSend(v(r, 'E'), GROWTH_TEXT);
+}
+function growthMail() {
+  const r = S.current, email = clientEmail(r); if (!r || !email) return;
+  if (!confirm('לשלוח ל-' + email + ' את דף מעטפת הצמיחה (PDF מצורף)?')) return;
+  bgWrite('growthMail', { ...ref() }, 'המייל עם הדף יוצא', { I: addLine(stampNow() + ' ' + S.data.me + ': [נשלח דף מעטפת צמיחה במייל ל-' + email + ']') });
+  document.getElementById('growthBox').innerHTML = '';
 }
 
 /* ---------- טקסטים מוכנים (נקראים חי מהמסמך בכל פתיחה) ---------- */
