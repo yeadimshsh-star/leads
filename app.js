@@ -404,6 +404,8 @@ function render() {
 }
 
 /* ---------- רכיבים ---------- */
+/** מחרוזת בטוחה בתוך onclick="..." (15.12.26: מייל מטופס ציבורי עם ' יכול היה להריץ קוד) */
+function jsq(s) { return esc(JSON.stringify(String(s ?? ''))); }
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function waPhone(p) { const d = String(p).replace(/\D/g, ''); return d.startsWith('0') ? '972' + d.slice(1) : d; }
 /* WhatsApp Business (שמואל, 30.11.26): אצל נריה, באנדרואיד, כל קישורי הוואטסאפ נפתחים ב-WhatsApp Business (הוואטסאפ של יעדים),
@@ -892,7 +894,7 @@ function salaryBody() {
     <div id="shiftForm"></div>
     ${shifts.length ? table(['תאריך', 'כניסה', 'יציאה', 'שעות', 'הערה', ''], shifts.map(x => [
       new Date(x.date + 'T00:00').toLocaleDateString('he-IL'), esc(x.in), esc(x.out || '—'), x.hours ? x.hours.toFixed(2) : '—', esc(x.note),
-      canEdit ? `<button class="btn ghost" style="padding:4px 10px" onclick="editShift('${esc(x.id)}')">תיקון</button>` : ''])) : '<div class="card muted">אין משמרות בחודש הזה.</div>'}`;
+      canEdit ? `<button class="btn ghost" style="padding:4px 10px" onclick="editShift(${jsq(x.id)})">תיקון</button>` : ''])) : '<div class="card muted">אין משמרות בחודש הזה.</div>'}`;
 }
 function editShift(id) {
   const x = (S.hours.rows.find(r => r.id === id)) || { date: iso(today0()), in: '', out: '', note: '' };
@@ -901,7 +903,7 @@ function editShift(id) {
     <div><label>כניסה</label><input type="time" id="sh_in" value="${esc(x.in)}"></div>
     <div><label>יציאה</label><input type="time" id="sh_out" value="${esc(x.out)}"></div>
     <div><label>הערה</label><input id="sh_note" value="${esc(x.note)}"></div></div>
-    <div class="row" style="margin-top:8px"><button class="btn" onclick="saveShift('${esc(id)}')">שמירה</button>
+    <div class="row" style="margin-top:8px"><button class="btn" onclick="saveShift(${jsq(id)})">שמירה</button>
     <button class="btn ghost" onclick="document.getElementById('shiftForm').innerHTML=''">ביטול</button></div></div>`;
   document.getElementById('shiftForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
@@ -1043,7 +1045,7 @@ function callbackBox(r) {
       ${cb ? `<button class="btn ghost" onclick="setCall(0)">ביטול החזרה</button>` : ''}</div>
     <div class="row" style="margin-top:6px"><input type="datetime-local" id="cbAt" style="max-width:230px" value="${pre}">
       <button class="btn" onclick="callPick()">&#x2713; קבע</button></div>
-    <div class="muted" style="font-size:12px;margin:2px 0 10px">נקבעת גם תזכורת ביומן Google בשעה הזו, ותאריך החזרה מתעדכן.</div>`;
+    <div class="muted" style="font-size:12px;margin:2px 0 10px">בשעה הזו הליד קופץ למעלה באפליקציה, ותאריך החזרה מתעדכן.</div>`;
 }
 function setCall(t) {
   const r = S.current; if (!r) return;
@@ -1228,7 +1230,7 @@ function leadPanel(r) {
     <div class="row">${S.data.handlers.map(h => `<button class="btn ${h === C ? 'on' : 'light'}" ${h === C ? 'disabled' : ''} onclick="transfer('${h}')">${h}</button>`).join('')}</div>`
     : `<label>החלפת יועץ</label>
     <div class="row"><select id="advSel" style="max-width:220px">${(S.data.lists.C || []).map(a => `<option ${a === C ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
-      <button class="btn light" onclick="const v=document.getElementById('advSel').value; if (v !== '${esc(C)}') transfer(v)">החלף</button></div>`}
+      <button class="btn light" onclick="const v=document.getElementById('advSel').value; if (v !== ${jsq(C)}) transfer(v)">החלף</button></div>`}
   </div>`}
 
   ${r.isLead && H === 'נמכר' ? leadMeetCard(r) : ''}
@@ -1264,7 +1266,7 @@ function recCard(r) {
     <div class="row"><button class="btn" id="recBtn" onclick="document.getElementById('recFile').click()" ${v(r, 'AO') ? '' : 'disabled'}>&#x1F399; העלאת הקלטה</button>
       <button class="btn light" id="micBtn" onclick="startMic()" ${v(r, 'AO') && !S.mic ? '' : 'disabled'}>&#x1F534; הקלטה עכשיו</button></div>
     <div id="recProg">${S.mic && S.mic.id === v(r, 'AO') ? micHtml() : recStateHtml(v(r, 'AO'))}</div>
-    ${list.length ? `<label style="margin-top:10px">תמלולים</label><div class="row">${list.map(t => `<button class="btn light" onclick="showTranscript('${esc(t.doc)}')">&#x1F4C4; תמלול מלא · ${esc(t.date)}${t.by ? ' · ' + esc(t.by) : ''}${t.dur ? ' · ' + Math.max(1, Math.round(t.dur / 60)) + ' דק&#x27;' : ''}</button>`).join('')}</div>` : ''}
+    ${list.length ? `<label style="margin-top:10px">תמלולים</label><div class="row">${list.map(t => `<button class="btn light" onclick="showTranscript(${jsq(t.doc)})">&#x1F4C4; תמלול מלא · ${esc(t.date)}${t.by ? ' · ' + esc(t.by) : ''}${t.dur ? ' · ' + Math.max(1, Math.round(t.dur / 60)) + ' דק&#x27;' : ''}</button>`).join('')}</div>` : ''}
     <div id="trBox"></div></div>`;
 }
 function recProg(text, pct, extra) {
@@ -1806,7 +1808,7 @@ async function sendMeetText(via) {
       const res = await call('meetText', { ...ref(), price: S.bookPrice || '' });
       S.lastMail = res.text;
       const box = document.getElementById('slots');
-      if (box) box.innerHTML = `<div class="row" style="margin-top:8px"><button class="btn" onclick="mailSend('${esc(clientEmail(S.current))}', 'פגישת פיצוח אסטרטגית – יעדים', S.lastMail)">&#x2709; פתח מייל ל-${esc(clientEmail(S.current))}</button></div>`;
+      if (box) box.innerHTML = `<div class="row" style="margin-top:8px"><button class="btn" onclick="mailSend(${jsq(clientEmail(S.current))}, 'פגישת פיצוח אסטרטגית – יעדים', S.lastMail)">&#x2709; פתח מייל ל-${esc(clientEmail(S.current))}</button></div>`;
     } catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
     return;
   }
@@ -1876,8 +1878,8 @@ async function pickSlot(date, time) {
 function waMailRow(phone, email) {
   if (!phone && !email) return '';
   return `<div class="row" style="margin-top:8px">
-    ${phone ? `<button class="btn teal" onclick="waSend('${esc(phone)}', S.lastWa)">${ICON.wa} שלח ללקוח בוואטסאפ: מועד, שאלון ותשלום</button>` : ''}
-    ${email ? `<button class="btn light" onclick="mailSend('${esc(email)}', 'פגישת פיצוח אסטרטגית – יעדים', S.lastWa)">&#x2709; שלח במייל</button>` : ''}</div>`;
+    ${phone ? `<button class="btn teal" onclick="waSend(${jsq(phone)}, S.lastWa)">${ICON.wa} שלח ללקוח בוואטסאפ: מועד, שאלון ותשלום</button>` : ''}
+    ${email ? `<button class="btn light" onclick="mailSend(${jsq(email)}, 'פגישת פיצוח אסטרטגית – יעדים', S.lastWa)">&#x2709; שלח במייל</button>` : ''}</div>`;
 }
 
 /* ---------- מכירה ---------- */
@@ -2240,7 +2242,7 @@ function viewSvc() {
   <div class="card"><label>במה מדובר? *</label>
     <textarea id="svcNoteQ" placeholder="למשל: שאלה על חשבונית, ביקש לדבר עם היועץ…" oninput="svcState().note=this.value">${esc(st.note)}</textarea>
     <div class="row" style="margin-top:6px"><span class="muted">מי מטפל:</span>
-      ${S.data.handlers.map(h => `<button class="btn light${h === st.C ? ' on' : ''}" onclick="svcState().C='${esc(h)}';render()">${esc(h)}</button>`).join('')}</div>
+      ${S.data.handlers.map(h => `<button class="btn light${h === st.C ? ' on' : ''}" onclick="svcState().C=${jsq(h)};render()">${esc(h)}</button>`).join('')}</div>
     <div class="row" style="margin-top:6px"><span class="muted">תאריך חזרה:</span>
       ${q.map(([t, d]) => `<button class="btn light${st.K === iso(addDays(today0(), d)) ? ' on' : ''}" onclick="svcState().K='${iso(addDays(today0(), d))}';render()">${t}</button>`).join('')}
       <input type="date" value="${st.K}" style="max-width:170px" onchange="svcState().K=this.value;render()"></div>
