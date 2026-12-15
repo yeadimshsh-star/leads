@@ -1776,8 +1776,8 @@ function bookingCard(r) {
       <button class="btn ${S.bookPrice === 'free' ? 'on' : 'light'}" id="bp_free" onclick="setBookPrice('free')">ללא עלות</button></div>` : ''}
     <div class="row"><span class="muted">סוג הפגישה:</span>
       <button class="btn light" id="bm_zoom" onclick="setBookMode('zoom')">זום</button>
-      <button class="btn light" id="bm_front" onclick="setBookMode('front')">פרונטלי</button>
-      <button class="btn" onclick="loadSlots()">הצג מועדים פנויים</button></div>
+      <button class="btn light" id="bm_front" onclick="setBookMode('front')">פרונטלי</button></div>
+    <div class="row"><button class="btn slots" onclick="loadSlots()">&#x1F50D; הצג מועדים פנויים</button></div>
     ${r.isLead && v(r, 'E') ? `<div class="row" style="margin-top:8px"><button class="btn teal" onclick="sendBookLink()">&#x1F4C5; שלח ללקוח קישור לבחירת מועד בעצמו</button></div>
     <div class="muted" style="font-size:12px">הלקוח רואה רק מועדים פנויים ובוחר לבד. הליד נשאר אצלך עם תאריך חזרה בעוד יומיים, עד שהלקוח קובע.</div>` : ''}
     ${v(r, 'E') || clientEmail(r) ? `<div class="row" style="margin-top:8px">
