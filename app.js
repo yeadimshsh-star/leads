@@ -211,6 +211,8 @@ function setWho(updating) {
     : pend ? '<span style="color:#c0392b">⚠ ' + pend + ' שינויים ממתינים לשליחה</span>'
     : updating ? 'מתעדכן…' : at;
   document.getElementById('who').innerHTML = 'שלום ' + esc(S.data ? S.data.me : '') + '<br>' + line;
+  const bs = document.getElementById('bgSave');
+  if (bs) { bs.style.display = S.bgN ? 'flex' : 'none'; document.getElementById('bgSaveT').textContent = 'שומר' + (S.bgN > 1 ? ' ' + S.bgN + ' שינויים' : '') + '…'; }
 }
 /** האם המשתמש באמצע הקלדה או עריכה – אז לא מרעננים כדי לא למחוק לו את מה שכתב. */
 function isTyping() {
@@ -2184,7 +2186,7 @@ async function meetSave(kind) {
     if (el) { el.style.cssText = `margin-top:10px;padding:10px 12px;border-radius:10px;font-weight:700;background:${bg}`; el.innerHTML = html; }
   };
   btns.forEach(b => b.disabled = true);
-  say('&#x23F3; שומר…', '#E8EEFA');
+  say('<span style="display:inline-flex;align-items:center;gap:10px;font-size:17px;color:#003DB8"><span class="sp" style="width:20px;height:20px;border:3px solid #DCE6FA;border-top-color:#14CCAB;border-radius:50%;animation:ldspin .8s linear infinite;display:inline-block"></span>שומר…</span>', '#fff;border:2px solid #14CCAB;border-top:5px solid #003DB8');
   try {
     const res = await call('meetDone', a);
     (res.rows || []).forEach(patchRow);
