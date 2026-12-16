@@ -374,13 +374,15 @@ function gasPush(lead) {
 const DRAFT_KEY = 'yaadim-drafts';
 function draftKey(el) { return (S.currentId || 'new') + ':' + el.id; }
 function saveDraft(el) {
+  if (el.type === 'file') return;
   const d = restore(DRAFT_KEY) || {};
   if (el.value.trim()) d[draftKey(el)] = el.value; else delete d[draftKey(el)];
   store(DRAFT_KEY, d);
 }
 function restoreDrafts(root) {
   const d = restore(DRAFT_KEY) || {};
-  root.querySelectorAll('textarea[id], input[id]:not([type=date]):not([type=checkbox])').forEach(el => {
+  // נריה 16.12.26: שדה קובץ (העלאת הקלטה) נשמר כטיוטה, והשחזור שלו זרק שגיאה – שדות קובץ לא נכנסים לטיוטות
+  root.querySelectorAll('textarea[id], input[id]:not([type=date]):not([type=checkbox]):not([type=file])').forEach(el => {
     if (d[draftKey(el)] && !el.value) { el.value = d[draftKey(el)]; el.classList.add('changed'); }
     el.addEventListener('input', () => saveDraft(el));
   });
