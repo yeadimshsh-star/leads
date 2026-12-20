@@ -775,7 +775,7 @@ function clientsDash(active, meetings) {
 
 
 /* ---------- דוח יומי לנריה (20.12.26) – השרת: DayReport.js ---------- */
-const DAYREP_VIEWERS = ['נריה', 'אפרים', 'שמואל'];
+const DAYREP_VIEWERS = ['נריה', 'אפרים', 'שמואל', 'שריה'];
 function openDayRep(date) { S.dayRep = { date: date || isoToday(), html: '', loading: true }; S.view = 'dayrep'; render(); loadDayRep(); }
 function isoToday() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 async function loadDayRep() {
@@ -791,7 +791,7 @@ function viewDayRep() {
       <input type="date" value="${esc(R.date)}" max="${isoToday()}" onchange="openDayRep(this.value)" style="max-width:170px">
       <button class="btn teal" onclick="dlDayRep()" ${R.loading ? 'disabled' : ''}>&#x2B07; הורדת PDF</button></div>
     <div class="card">${R.loading ? '<div class="muted" style="text-align:center;padding:30px">טוען את הדוח…</div>' : R.err ? `<div style="color:#c62828">${esc(R.err)}</div>` : R.html}</div>
-    <div class="muted" style="margin:6px 2px">הדוח נשלח לנריה במייל אוטומטית כשהוא לוחץ "יציאה" בשעון הנוכחות (ואם שכח – ב-19:00).</div>`;
+    <div class="muted" style="margin:6px 2px">הדוח נשלח במייל לנריה, עם עותק לאפרים ולשריה, אוטומטית כשנריה לוחץ "יציאה" בשעון הנוכחות (ואם שכח – ב-19:00).</div>`;
 }
 async function dlDayRep() {
   const R = S.dayRep; busy(true, 'מכין PDF…');
