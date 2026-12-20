@@ -402,7 +402,8 @@ function render() {
   if (S.view === 'clients' && !S.data.canClients) S.view = 'today';
   if (S.view === 'salary' && !S.data.canSalary) S.view = 'today';
   if (S.view === 'svc' && !S.data.canClients) S.view = 'today';
-  m.innerHTML = S.view === 'today' ? viewToday() : S.view === 'all' ? viewAll() : S.view === 'dash' ? viewDash() : S.view === 'clients' ? viewClients() : S.view === 'salary' ? viewSalary() : S.view === 'svc' && S.data.canClients ? viewSvc() : viewNew();
+  if (S.view === 'dayrep' && !DAYREP_VIEWERS.includes(S.data.me)) S.view = 'today';
+  m.innerHTML = S.view === 'dayrep' ? viewDayRep() : S.view === 'today' ? viewToday() : S.view === 'all' ? viewAll() : S.view === 'dash' ? viewDash() : S.view === 'clients' ? viewClients() : S.view === 'salary' ? viewSalary() : S.view === 'svc' && S.data.canClients ? viewSvc() : viewNew();
   if (S.view === 'new') restoreDrafts(m);
   if (S.view === 'today') initSortable();
 }
@@ -511,7 +512,7 @@ function viewToday() {
       <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='stock';S.f.q='';go('all')"><b>${stock}</b><span>מלאי</span></div>
     </div>
     ${meetBanner()}
-    ${S.data.canClients ? `<div class="row" style="margin:0 0 10px"><button class="btn light" onclick="openSvc()">&#x1F6CE; פניית שירות חדשה</button></div>` : ''}
+    <div class="row" style="margin:0 0 10px">${DAYREP_VIEWERS.includes(S.data.me) ? `<button class="btn light" onclick="openDayRep()">&#x1F4CA; דוח יומי</button>` : ''}${S.data.canClients ? `<button class="btn light" onclick="openSvc()">&#x1F6CE; פניית שירות חדשה</button>` : ''}</div>
     <div class="muted" style="margin:-2px 2px 8px">לסידור ידני: לחיצה ארוכה על ליד וגרירה. הסדר נשמר לך בלבד.</div>
     ${nowRows.length ? `<h3 id="sec-now" class="nowh">&#x23F0; עכשיו – הבטחת לחזור (${nowRows.length})</h3><div class="nowgrp">${nowRows.map(leadItem).join('')}</div>` : ''}
     <h3 id="sec-today">להיום (${tod.length})</h3>${sortList(tod)}
@@ -772,6 +773,35 @@ function clientsDash(active, meetings) {
     ${summary}${capTable}`;
 }
 
+
+/* ---------- דוח יומי לנריה (20.12.26) – השרת: DayReport.js ---------- */
+const DAYREP_VIEWERS = ['נריה', 'אפרים', 'שמואל'];
+function openDayRep(date) { S.dayRep = { date: date || isoToday(), html: '', loading: true }; S.view = 'dayrep'; render(); loadDayRep(); }
+function isoToday() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+async function loadDayRep() {
+  const R = S.dayRep;
+  try { const r = await call('dayReport', { date: R.date }); if (S.dayRep !== R) return; R.html = r.html; }
+  catch (e) { R.err = e.message || String(e); }
+  R.loading = false; if (S.view === 'dayrep') render();
+}
+function viewDayRep() {
+  const R = S.dayRep || {};
+  return `<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px">
+      <button class="btn ghost" onclick="go('today')">&#x2192; חזרה</button>
+      <input type="date" value="${esc(R.date)}" max="${isoToday()}" onchange="openDayRep(this.value)" style="max-width:170px">
+      <button class="btn teal" onclick="dlDayRep()" ${R.loading ? 'disabled' : ''}>&#x2B07; הורדת PDF</button></div>
+    <div class="card">${R.loading ? '<div class="muted" style="text-align:center;padding:30px">טוען את הדוח…</div>' : R.err ? `<div style="color:#c62828">${esc(R.err)}</div>` : R.html}</div>
+    <div class="muted" style="margin:6px 2px">הדוח נשלח לנריה במייל אוטומטית כשהוא לוחץ "יציאה" בשעון הנוכחות (ואם שכח – ב-19:00).</div>`;
+}
+async function dlDayRep() {
+  const R = S.dayRep; busy(true, 'מכין PDF…');
+  try {
+    const r = await call('dayReport', { date: R.date, pdf: true });
+    const bin = atob(r.pdf), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([u8], { type: 'application/pdf' })); a.download = r.file;
+    document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
+}
 
 /* ---------- שעון נוכחות ושכר לנריה ---------- */
 S.hours = null; S.salMonth = '';
