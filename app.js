@@ -1897,6 +1897,20 @@ function setBookMode(m) {
   S.bookMode = m;
   ['zoom', 'front'].forEach(x => { const b = document.getElementById('bm_' + x); if (b) b.className = 'btn ' + (x === m ? 'on' : 'light'); });
 }
+/** תאריך עברי בלי שנה ("י״א בטבת") לתאריך yyyy-MM-dd (שמואל 20.12.26) */
+function hebDay(iso) {
+  try {
+    const parts = new Intl.DateTimeFormat('he-IL-u-ca-hebrew-nu-latn', { day: 'numeric', month: 'long' }).formatToParts(new Date(iso + 'T12:00'));
+    const g = k => (parts.find(p => p.type === k) || {}).value || '';
+    const d = parseInt(g('day'), 10), m = g('month').replace(/^ב/, '');
+    if (!d || !/[א-ת]/.test(m)) return '';
+    const ones = ['', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט'], tens = ['', 'י', 'כ', 'ל'];
+    let n = d === 15 ? 'טו' : d === 16 ? 'טז' : tens[Math.floor(d / 10)] + ones[d % 10];
+    n = n.length > 1 ? n.slice(0, -1) + '״' + n.slice(-1) : n + '׳';
+    return n + ' ב' + m;
+  } catch (e) { return ''; }
+}
+const hebP = iso => { const h = hebDay(iso); return h ? ' (' + h + ')' : ''; };
 async function loadSlots() {
   const box = document.getElementById('slots');
   box.innerHTML = '<div class="muted" style="margin-top:8px">בודק ביומן של אפרים…</div>';
@@ -1906,13 +1920,13 @@ async function loadSlots() {
     let html = '';
     if (res.booked) {
       const b = res.booked;
-      html += `<div class="notes" style="margin-top:8px">&#x2705; כבר נקבעה פגישה: יום ${b.day} ${ddmm(b.date)} בשעה ${b.time} (${b.mode === 'zoom' ? 'זום' : 'פרונטלי'}).<br>בחירת מועד אחר תעדכן את אותו זימון.</div>`;
+      html += `<div class="notes" style="margin-top:8px">&#x2705; כבר נקבעה פגישה: יום ${b.day} ${ddmm(b.date)}${hebP(b.date)} בשעה ${b.time} (${b.mode === 'zoom' ? 'זום' : 'פרונטלי'}).<br>בחירת מועד אחר תעדכן את אותו זימון.</div>`;
       if (res.wa) { S.lastWa = res.wa; html += waMailRow(v(S.current, 'E'), clientEmail(S.current)); }
       if (!S.bookMode) setBookMode(b.mode);
     }
     if (!res.windows.length) html += '<div class="muted" style="margin-top:8px">אין כרגע מועדים פנויים. אפרים פותח מועדים ביומן שלו (אירוע בשם "פגישה פנויה") – בקש ממנו לפתוח מועד, ואז לחץ שוב על "הצג מועדים פנויים".</div>';
     res.windows.forEach(w => {
-      html += `<div style="margin-top:10px"><b>יום ${w.day} ${ddmm(w.date)}</b> <span class="muted">· אפרים פנוי ${w.from}–${w.to}</span></div>
+      html += `<div style="margin-top:10px"><b>יום ${w.day} ${ddmm(w.date)}${hebP(w.date)}</b> <span class="muted">· אפרים פנוי ${w.from}–${w.to}</span></div>
         <div class="row" style="margin-top:4px">${w.starts.map(t => `<button class="btn light" onclick="pickSlot('${w.date}','${t}')">${t}</button>`).join('')}</div>`;
     });
     if (res.windows.length) html += '<div class="muted" style="margin-top:6px">הפגישה נקבעת לשעה. השעות שמוצגות הן שעות התחלה אפשריות.</div>';
@@ -1924,7 +1938,7 @@ async function pickSlot(date, time) {
   const r = S.current, mode = S.bookMode === 'zoom' ? 'בזום' : 'פרונטלית במשרד';
   const again = S.slots && S.slots.booked;
   const priceTxt = r.isLead ? `\nמחיר: ${PRICE_LBL(S.bookPrice)}${S.bookPrice === 'free' ? ' – בלי קישור תשלום ובלי גבייה' : ' – עוד לא שולם'}.\nתיפתח אוטומטית שורת "רכש פגישה", הליד יסומן "נמכר", ותישלח הודעה לאפרים ולנריה.` : '';
-  if (!confirm(`${again ? 'לשנות את מועד הפגישה' : 'לקבוע פגישה'} של ${v(r, 'A')} עם אפרים\nל${ddmm(date)} בשעה ${time}, ${mode}?${priceTxt}\n\n${v(r, 'A').trim().startsWith('בדיקה') ? 'שורת בדיקה: הזימון ייכנס רק ליומן של שמואל, בלי מוזמנים.' : 'הזימון יישלח במייל לאפרים, לנריה' + (v(r, 'D').includes('@') ? ' וללקוח' : '') + '.'}`)) return;
+  if (!confirm(`${again ? 'לשנות את מועד הפגישה' : 'לקבוע פגישה'} של ${v(r, 'A')} עם אפרים\nל${ddmm(date)}${hebP(date)} בשעה ${time}, ${mode}?${priceTxt}\n\n${v(r, 'A').trim().startsWith('בדיקה') ? 'שורת בדיקה: הזימון ייכנס רק ליומן של שמואל, בלי מוזמנים.' : 'הזימון יישלח במייל לאפרים, לנריה' + (v(r, 'D').includes('@') ? ' וללקוח' : '') + '.'}`)) return;
   // מליד (30.11.26): השרת פותח שורת "רכש פגישה" וקובע עליה. אחר כך עוברים לשורת הרכש החדשה
   const res = r.isLead
     ? await writeCall('bookLead', { ...ref(), date, time, mode: S.bookMode, price: S.bookPrice || 'half' }, 'נפתחה שורת רכש פגישה והפגישה נקבעה ביומן')
@@ -1934,7 +1948,7 @@ async function pickSlot(date, time) {
   if (r.isLead) {
     // נשארים בכרטיס הליד (שמואל, 30.11.26). הכרטיס "פגישה עם אפרים" מציג את שורת הרכש שנפתחה ברקע
     S.lastWa = res.wa;
-    S.leadMeetWa = { row: r.row, noEmail: res.noEmail, msg: `הפגישה נקבעה: ${ddmm(date)} בשעה ${time} (${m === 'zoom' ? 'זום' : 'פרונטלי'}). נפתחה ברקע שורת "רכש פגישה" (לא שולם). אפשר לשלוח ללקוח את הפרטים:` };
+    S.leadMeetWa = { row: r.row, noEmail: res.noEmail, msg: `הפגישה נקבעה: ${ddmm(date)}${hebP(date)} בשעה ${time} (${m === 'zoom' ? 'זום' : 'פרונטלי'}). נפתחה ברקע שורת "רכש פגישה" (לא שולם). אפשר לשלוח ללקוח את הפרטים:` };
     openLead(r.row, true);
     return;
   }
@@ -1942,7 +1956,7 @@ async function pickSlot(date, time) {
   const box = document.getElementById('slots');
   if (!box) return;
   S.lastWa = res.wa;
-  box.innerHTML = `<div class="notes" style="margin-top:8px">&#x2705; ${again ? 'המועד עודכן' : 'הפגישה נקבעה'}: ${ddmm(date)} בשעה ${time} (${m === 'zoom' ? 'זום' : 'פרונטלי'}). ${r.isLead ? 'נפתחה שורת "רכש פגישה" (לא שולם) – זו השורה שפתוחה עכשיו.' : 'התאריך נכתב בעמודה L.'}</div>
+  box.innerHTML = `<div class="notes" style="margin-top:8px">&#x2705; ${again ? 'המועד עודכן' : 'הפגישה נקבעה'}: ${ddmm(date)}${hebP(date)} בשעה ${time} (${m === 'zoom' ? 'זום' : 'פרונטלי'}). ${r.isLead ? 'נפתחה שורת "רכש פגישה" (לא שולם) – זו השורה שפתוחה עכשיו.' : 'התאריך נכתב בעמודה L.'}</div>
     ${res.noEmail ? '<div class="muted" style="margin-top:6px;color:#b00">ללקוח אין מייל בגליון, ולכן הזימון לא נשלח אליו. שלח לו את הפרטים בוואטסאפ.</div>' : ''}
     ${waMailRow(phone, clientEmail(r))}`;
 }
