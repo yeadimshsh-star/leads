@@ -244,7 +244,7 @@ async function reload(quiet) {
     const msg = e.message || String(e);
     toast(msg, true);
     if (S.data) setWho(false);
-    else document.getElementById('main').innerHTML = `<div class="card"><b>שגיאה בטעינה:</b> ${esc(msg)}<br><button class="btn" style="margin-top:8px" onclick="reload()">נסה שוב</button></div>`;
+    else document.getElementById('main').innerHTML = `<div class="card"><b>שגיאה בטעינה:</b> ${esc(heErr(msg))}<br><button class="btn" style="margin-top:8px" onclick="reload()">נסה שוב</button></div>`;
   }
 }
 function reopenCurrent() {
@@ -781,7 +781,7 @@ function isoToday() { const d = new Date(); return d.getFullYear() + '-' + Strin
 async function loadDayRep() {
   const R = S.dayRep;
   try { const r = await call('dayReport', { date: R.date }); if (S.dayRep !== R) return; R.html = r.html; }
-  catch (e) { R.err = e.message || String(e); }
+  catch (e) { R.err = heErr(e.message || String(e)); }
   R.loading = false; if (S.view === 'dayrep') render();
 }
 function viewDayRep() {
@@ -1335,7 +1335,7 @@ function recStateHtml(id) {
   const s = (S.data.recStatus || {})[id] || {};
   if (s.pending) setTimeout(() => { if (S.current && v(S.current, 'AO') === id) pollRec(id, ref()); }, 0);
   if (s.pending) return `<div class="notes" style="margin-top:8px">&#x23F3; הקלטה בעיבוד ברקע: התמלול והסיכום ייכנסו לכרטיס לבד, בדרך כלל תוך כמה דקות. אפשר לסגור את האפליקציה.</div>`;
-  if (s.error) return `<div class="notes" style="margin-top:8px;color:#b00">&#x26A0; עיבוד ההקלטה האחרונה נכשל: ${esc(s.error)}. אפשר להעלות אותה שוב.</div>`;
+  if (s.error) return `<div class="notes" style="margin-top:8px;color:#b00">&#x26A0; עיבוד ההקלטה האחרונה נכשל: ${esc(heErr(s.error))}. אפשר להעלות אותה שוב.</div>`;
   return '';
 }
 const sleep = ms => new Promise(ok => setTimeout(ok, ms));
@@ -1387,7 +1387,7 @@ async function recSend(f, r, base, recDur) {
     pollRec(id, base);
   } catch (e) {
     const msg = e.message || String(e);
-    recProg('&#x26A0; ' + esc(msg), -1);
+    recProg('&#x26A0; ' + esc(heErr(msg)), -1);
     if (uid) call('recCancel', { uid }).catch(() => { });
     toast(msg, true);
   } finally {
@@ -2257,7 +2257,7 @@ async function meetSave(kind) {
     setTimeout(() => { if (pendMeets().length) meetRender(); else meetClose(); render(); }, 1500);
   } catch (e) {
     btns.forEach(b => b.disabled = false);
-    say('&#x26A0; לא נשמר: ' + esc(e.message || String(e)) + '<div style="font-weight:400;margin-top:4px">אפשר לנסות שוב.</div>', '#FDE7E7');
+    say('&#x26A0; לא נשמר: ' + esc(heErr(e.message || String(e))) + '<div style="font-weight:400;margin-top:4px">אפשר לנסות שוב.</div>', '#FDE7E7');
   }
 }
 /* ---------- פניות שירות (19.11.26) ---------- */
@@ -2567,8 +2567,49 @@ async function saveContact() {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   toast('הכרטיס ירד – לחץ "פתח" בהודעה שלמטה ואז "שמור"');
 }
+/* כל שגיאה שמוצגת – בעברית (21.12.26). תקלה מוכרת מקבלת משפט ברור; לא מוכרת – בקשה לצילום מסך לשמואל עם קוד,
+   והנוסח המקורי נשמר בשרת (errLog) כדי שאפשר יהיה לאתר אותו ולהוסיף לו תרגום. */
+const HE_ERRS = [
+  [/permission to access the File|File \S+ (may not exist|not found)/i, 'ההקלטה כבר לא נמצאת בשרת התמלול (נשמרת שם עד 48 שעות)'],
+  [/failed to fetch|networkerror|load failed|network|connection|net::|ERR_[A-Z_]+|offline/i, 'אין חיבור לאינטרנט כרגע. כדאי לבדוק קליטה ולנסות שוב'],
+  [/NotAllowedError|permission (denied|dismissed)|not allowed by the user agent/i, 'לא אושרה גישה למיקרופון. צריך לאשר אותה בהגדרות הדפדפן ולנסות שוב'],
+  [/NotFoundError|requested device not found/i, 'לא נמצא מיקרופון במכשיר'],
+  [/NotReadableError|could not start (audio|video) source/i, 'המיקרופון תפוס באפליקציה אחרת. לסגור אותה ולנסות שוב'],
+  [/QuotaExceeded/i, 'אין מספיק מקום בזיכרון הטלפון'],
+  [/AbortError|aborted/i, 'הפעולה בוטלה'],
+  [/too many times|rate ?limit|quota|\b429\b|RESOURCE_EXHAUSTED/i, 'המערכת עמוסה כרגע. נסה שוב בעוד דקה'],
+  [/\block\b|lock timeout/i, 'מישהו אחר שומר ממש עכשיו. נסה שוב בעוד כמה שניות'],
+  [/timed? ?out|deadline|maximum execution time/i, 'הפעולה לקחה יותר מדי זמן. נסה שוב'],
+  [/internal error|server error|unavailable|overloaded|try again later|simultaneous|\b50[0234]\b/i, 'השרת לא זמין כרגע. נסה שוב בעוד דקה'],
+  [/too large|exceeds|\b413\b/i, 'הקובץ גדול מדי'],
+  [/permission|access denied|forbidden|unauthori[sz]ed|\b40[13]\b/i, 'אין הרשאה לפעולה הזו. נא לשלוח צילום מסך לשמואל'],
+  [/not found|does not exist|\b404\b|no item with the given/i, 'הפריט לא נמצא, אולי נמחק. כדאי לרענן ולנסות שוב']
+];
+const HE_BRANDS = /^(google|whatsapp|web|business|gemini|zoom|drive|calendar|sheets?|docs?|excel|pdf|cardcom|gmail|pwa|ok|id|off|on|test|l-\d+|\d+)$/i;
+const EN_RUN = /[A-Za-z][A-Za-z0-9_'.:-]*(?:[\s,()\/-]+[A-Za-z0-9_'.:-]+)+/g;
+function heErr(msg) {
+  const s = String(msg == null ? '' : msg);
+  const words = m => m[0].split(/[\s,()\/.:-]+/).filter(w => /[A-Za-z]{2}/.test(w) && !HE_BRANDS.test(w)).length;
+  let runs = [...s.matchAll(EN_RUN)].filter(m => words(m) >= 2);
+  if (!runs.some(m => HE_ERRS.some(([re]) => re.test(m[0])))) runs = runs.filter(m => words(m) >= 3); // לא מוכרת – רק משפט אנגלי של ממש
+  if (!runs.length) return s;
+  let a = runs[0].index; const last = runs[runs.length - 1], b = last.index + last[0].length;
+  for (let m; (m = /^([A-Za-z0-9-]+|\(\d+\)):?\s+/.exec(s.slice(a))) && HE_BRANDS.test(m[1].replace(/[()]/g, ''));) a += m[0].length; // "Gemini (403):" נשאר בתחילית
+  const en = s.slice(a, b);
+  const hit = HE_ERRS.find(([re]) => re.test(en));
+  let he;
+  if (hit) he = hit[1];
+  else {
+    const code = Date.now().toString(36).slice(-5).toUpperCase();
+    he = 'קרתה תקלה. נא לשלוח צילום מסך לשמואל (קוד ' + code + ')';
+    try { call('errLog', { code, msg: s.slice(0, 500), view: S.view || '' }).catch(() => { }); } catch (e) { }
+  }
+  const pre = s.slice(0, a).replace(/שגיאה מ-?\s*\S*\s*\(\d+\)[\s:]*$/, '').replace(/[\s:(\-–]+$/, ''), post = s.slice(b).replace(/^[\s).:]+/, '');
+  return (pre ? pre + ': ' : '') + he + (post ? '. ' + post : '');
+}
 function toast(msg, err) {
   const t = document.getElementById('toast');
+  if (err) msg = heErr(msg);
   t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block';
   clearTimeout(S.tt); S.tt = setTimeout(() => t.style.display = 'none', err ? 6000 : 2500);
 }
