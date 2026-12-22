@@ -807,7 +807,7 @@ async function dlDayRep() {
 S.hours = null; S.salMonth = '';
 async function loadHours() {
   if (!S.data || !S.data.canSalary) return;
-  try { S.hours = await call('hours'); if (['today', 'salary', 'clients'].includes(S.view) && !isTyping()) render(); bonusPopup(); }
+  try { S.hours = await call('hours'); dnSync(S.hours.dayNote); if (['today', 'salary', 'clients'].includes(S.view) && !isTyping()) render(); bonusPopup(); }
   catch (e) { }
 }
 function openShift() { return S.hours && S.hours.rows.filter(x => x.in && !x.out).pop(); }
@@ -816,17 +816,100 @@ function clockCard() {
   const o = openShift();
   if (!o) return `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
     <div><b>שעון נוכחות</b><div class="muted">לא במשמרת</div></div>
-    <button class="btn teal" onclick="clockDo('in')">כניסה</button></div>`;
+    <button class="btn teal" onclick="clockDo('in')">כניסה</button></div>${dnCard()}`;
   const [h, m] = o.in.split(':').map(Number), st = new Date(o.date + 'T00:00'); st.setHours(h, m);
   const mins = Math.max(0, Math.round((Date.now() - st) / 60000));
   return `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-color:var(--teal)">
     <div><b>במשמרת מ־${esc(o.in)}</b><div class="muted">⏱ ${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, '0')} שעות</div></div>
-    <button class="btn" onclick="clockDo('out')">יציאה</button></div>`;
+    <button class="btn" onclick="exitDlg()">יציאה</button></div>${dnCard()}`;
+}
+/* הערות כתובות לדוח היומי (22.12.26) – השרת: dayNote_ ב-DayReport.js. נשמר לבד; טיוטה שלא נשמרה נשארת בטלפון ונשלחת בפתיחה הבאה */
+const DN_KEY = 'yaadim-daynote';
+S.dn = null;
+function dnSync(srv) {
+  if (!srv) return;
+  const draft = S.dn && S.dn.text !== S.dn.saved ? S.dn : restore(DN_KEY);
+  if (draft && draft.text !== draft.saved && draft.date >= iso(addDays(today0(), -1))) { S.dn = Object.assign({ p: null, t: null }, draft);
+    // טיוטה מיום קודם: נשמרת ליום שלה, ואז עוברים להערות של היום
+    dnSave().then(() => { if (S.dn.date !== srv.date && S.dn.text === S.dn.saved) { S.dn = { date: srv.date, text: srv.text, saved: srv.text, p: null, t: null }; if (!isTyping()) render(); } });
+    return; }
+  if (S.dn && S.dn.p) return;
+  S.dn = { date: srv.date, text: srv.text, saved: srv.text, p: null, t: null };
+}
+function dnState() {
+  const N = S.dn;
+  if (N.err) return '<span style="color:#c62828">עוד לא נשמר – אנסה שוב</span>';
+  if (N.p || N.text !== N.saved) return 'שומר…';
+  if (!openShift() && S.hours.rows.some(x => x.date === N.date && x.out)) return 'הדוח כבר נשלח. הערה חדשה תופיע בדוח באפליקציה, בלי מייל נוסף';
+  return N.saved ? '&#x2713; נשמר' : 'נשמר לבד, ונכנס לדוח שנשלח ביציאה';
+}
+function dnPaint() { const el = document.getElementById('dnState'); if (el && S.dn) el.innerHTML = dnState(); }
+function dnCard() {
+  if (!S.dn) return '';
+  const td = iso(today0()); // האפליקציה נשארה פתוחה מאתמול
+  if (!openShift() && S.dn.date < td && S.dn.text === S.dn.saved && !S.dn.p) S.dn = { date: td, text: '', saved: '', p: null, t: null };
+  return `<div class="card"><b>&#x1F4DD; הערות לדוח היומי</b>
+    <textarea id="dnText" data-old="1" rows="3" maxlength="1500" placeholder="משהו שחשוב שיופיע בדוח של היום" style="margin-top:6px" oninput="dnInput(this.value)" onblur="dnSave()">${esc(S.dn.text)}</textarea>
+    <div class="muted" id="dnState">${dnState()}</div></div>`;
+}
+function dnInput(t) {
+  const N = S.dn; N.text = t; N.err = false;
+  store(DN_KEY, { date: N.date, text: t, saved: N.saved });
+  clearTimeout(N.t); N.t = setTimeout(dnSave, 1200); dnPaint();
+}
+async function dnSave() {
+  const N = S.dn; if (!N) return;
+  clearTimeout(N.t);
+  if (N.p) { await N.p; if (S.dn !== N || N.err) return; }
+  if (N.text === N.saved) return;
+  const sent = N.text;
+  N.p = call('dayNote', { date: N.date, text: sent, base: N.saved }).then(r => {
+    N.err = false;
+    if (r.text !== sent.trim()) N.text = r.text + (N.text.startsWith(sent) ? N.text.slice(sent.length) : '\n' + N.text); // נוספו הערות ממכשיר אחר
+    else if (N.text === sent) N.text = r.text;
+    N.saved = r.text;
+    store(DN_KEY, { date: N.date, text: N.text, saved: N.saved });
+    const el = document.getElementById('dnText');
+    if (el && el.value !== N.text && (el !== document.activeElement || r.text !== sent.trim())) el.value = N.text;
+  }).catch(() => { N.err = true; clearTimeout(N.t); N.t = setTimeout(() => { if (S.dn === N) { N.err = false; dnSave(); } }, 15000); });
+  dnPaint(); await N.p; N.p = null; dnPaint();
+  if (!N.err && N.text.trim() !== N.saved) { clearTimeout(N.t); N.t = setTimeout(dnSave, 1200); }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') dnSave(); });
+/** חלון היציאה: ההערות שכבר נכתבו + שני כפתורים */
+function exitDlg() {
+  const old = document.getElementById('exitDlg'); if (old) old.remove();
+  const box = document.createElement('div'); box.id = 'exitDlg';
+  box.style.cssText = 'position:fixed;inset:0;z-index:45;background:rgba(0,30,90,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+  box.innerHTML = `<div class="card" style="max-width:420px;width:100%;margin:0">
+    <b style="font-size:18px">לסיים את המשמרת?</b><div class="muted" style="margin:4px 0 8px">הדוח היומי יישלח עכשיו. יש משהו להוסיף לו?</div>
+    <textarea id="exText" data-old="1" rows="5" maxlength="1500" placeholder="הערות לדוח היומי">${esc(S.dn ? S.dn.text : '')}</textarea>
+    <button class="btn" style="width:100%;margin-top:10px" onclick="exitGo(true)">שמירה ויציאה</button>
+    <button class="btn light" style="width:100%;margin-top:8px" onclick="exitGo(false)">יציאה בלי הערות</button>
+    <button class="btn ghost" style="width:100%;margin-top:8px" onclick="exitClose()">ביטול – להישאר במשמרת</button></div>`;
+  document.body.appendChild(box);
+}
+function exitClose() { // מה שנכתב בחלון לא הולך לאיבוד
+  const el = document.getElementById('exText');
+  if (el && S.dn && el.value !== S.dn.text) { dnInput(el.value); dnSave(); }
+  document.getElementById('exitDlg').remove(); render();
+}
+async function exitGo(withNote) {
+  const text = document.getElementById('exText').value.trim(), N = S.dn;
+  if (!withNote && text && !confirm('ההערות שכתבת יימחקו ולא ייכנסו לדוח. להמשיך?')) return;
+  busy(true);
+  try {
+    if (N) { clearTimeout(N.t); if (N.p) await N.p; clearTimeout(N.t); }
+    const r = await call('clock', { type: 'out', dayNote: withNote ? text : '', noteBase: N ? N.saved : '' });
+    S.hours.rows = r.rows;
+    if (N) { N.text = N.saved = r.dayNote; N.err = false; store(DN_KEY, { date: N.date, text: N.text, saved: N.saved }); }
+    document.getElementById('exitDlg').remove();
+    toast('יציאה נרשמה, הדוח נשלח'); render();
+  } catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
 }
 async function clockDo(type) {
-  if (type === 'out' && !confirm('לסיים את המשמרת עכשיו?')) return;
   busy(true);
-  try { const r = await call('clock', { type }); S.hours.rows = r.rows; toast(type === 'in' ? 'כניסה נרשמה' : 'יציאה נרשמה'); render(); }
+  try { const r = await call('clock', { type }); S.hours.rows = r.rows; toast(type === 'in' ? 'כניסה נרשמה' : 'יציאה נרשמה'); render(); if (type === 'in') loadHours(); }
   catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
 }
 setInterval(() => { if (S.view === 'today' && openShift() && !isTyping()) render(); }, 60000);
