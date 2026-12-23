@@ -208,7 +208,7 @@ function setWho(updating) {
   const at = S.loadedAt ? new Date(S.loadedAt).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) : '';
   const pend = outbox().length;
   const line = S.bgN ? '💾 שומר' + (S.bgN > 1 ? ' ' + S.bgN + ' שינויים' : '') + '…'
-    : pend ? '<span style="color:#c0392b">⚠ ' + pend + ' שינויים ממתינים לשליחה</span>'
+    : pend ? '<span style="color:var(--danger)">⚠ ' + pend + ' שינויים ממתינים לשליחה</span>'
     : updating ? 'מתעדכן…' : at;
   document.getElementById('who').innerHTML = 'שלום ' + esc(S.data ? S.data.me : '') + '<br>' + line;
   const bs = document.getElementById('bgSave');
@@ -273,7 +273,7 @@ function showSales() {
   const box = document.getElementById('celebrate');
   box.innerHTML = `<div class="boom">&#x1F389;</div>` + recent.slice(0, 5).map(s =>
     `<div class="sale-line"><b>${esc(s.verb)} ${esc(s.label)}!</b> ${esc(s.name)}<div class="muted">נסגר ע"י ${esc(s.by)} · ${new Date(s.ts).toLocaleDateString('he-IL')}</div></div>`).join('') +
-    `<button class="btn teal" style="margin-top:10px" onclick="closeSales()">יש! &#x1F44F;</button>`;
+    `<button class="btn" style="margin-top:10px" onclick="closeSales()">יש! &#x1F44F;</button>`;
   box.dataset.ids = JSON.stringify(recent.map(s => s.id + s.ts));
   box.classList.add('open');
 }
@@ -426,7 +426,7 @@ function waUrl(phone, text) {
 function waAttrs(phone) { return waBiz() ? `href="${waUrl(phone)}"` : `href="${waUrl(phone)}" target="_blank"`; }
 function dueBadge(r) {
   if (r.due === 'overdue') return `<span class="badge red">באיחור · ${esc(v(r, 'K'))}</span>`;
-  if (r.due === 'today') return '<span class="badge orange">היום</span>';
+  if (r.due === 'today') return '<span class="badge today">היום</span>';
   if (r.due === 'stock') return '<span class="badge gray">מלאי</span>';
   if (r.due === 'future') return `<span class="badge">${esc(v(r, 'K'))}</span>`;
   if (r.due === 'closed') return `<span class="badge gray">חזרה: ${esc(v(r, 'K'))}</span>`;
@@ -517,7 +517,7 @@ function viewToday() {
     ${nowRows.length ? `<h3 id="sec-now" class="nowh">&#x23F0; עכשיו – הבטחת לחזור (${nowRows.length})</h3><div class="nowgrp">${nowRows.map(leadItem).join('')}</div>` : ''}
     <h3 id="sec-today">להיום (${tod.length})</h3>${sortList(tod)}
     <h3 id="sec-over">באיחור (${over.length})</h3>${sortList(over)}
-    ${fresh.length ? `<h3 id="sec-fresh" style="color:#6B2FD6">&#x1F44B; עוד לא דיברו איתם (${fresh.length})</h3>${sortList(fresh)}` : ''}
+    ${fresh.length ? `<h3 id="sec-fresh">&#x1F44B; עוד לא דיברו איתם (${fresh.length})</h3>${sortList(fresh)}` : ''}
     <h3>ללא תאריך חזרה (${none.length})</h3>${sortList(none)}
     <h3>בשבוע הקרוב (${week.length})</h3>${sortList(week)}`;
 }
@@ -786,11 +786,11 @@ async function loadDayRep() {
 }
 function viewDayRep() {
   const R = S.dayRep || {};
-  return `<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px">
+  return `<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:nowrap">
       <button class="btn ghost" onclick="go('today')">&#x2192; חזרה</button>
-      <input type="date" value="${esc(R.date)}" max="${isoToday()}" onchange="openDayRep(this.value)" style="max-width:170px">
+      <input type="date" value="${esc(R.date)}" max="${isoToday()}" onchange="openDayRep(this.value)" style="max-width:170px;min-width:0;flex:1">
       <button class="btn teal" onclick="dlDayRep()" ${R.loading ? 'disabled' : ''}>&#x2B07; הורדת PDF</button></div>
-    <div class="card">${R.loading ? '<div class="muted" style="text-align:center;padding:30px">טוען את הדוח…</div>' : R.err ? `<div style="color:#c62828">${esc(R.err)}</div>` : R.html}</div>
+    <div class="card">${R.loading ? '<div class="muted" style="text-align:center;padding:30px">טוען את הדוח…</div>' : R.err ? `<div style="color:var(--danger)">${esc(R.err)}</div>` : R.html}</div>
     <div class="muted" style="margin:6px 2px">הדוח נשלח במייל לנריה, עם עותק לאפרים ולשריה, אוטומטית כשנריה לוחץ "יציאה" בשעון הנוכחות (ואם שכח – ב-19:00).</div>`;
 }
 async function dlDayRep() {
@@ -816,7 +816,7 @@ function clockCard() {
   const o = openShift();
   if (!o) return `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
     <div><b>שעון נוכחות</b><div class="muted">לא במשמרת</div></div>
-    <button class="btn teal" onclick="clockDo('in')">כניסה</button></div>${dnCard()}`;
+    <button class="btn" onclick="clockDo('in')">כניסה</button></div>${dnCard()}`;
   const [h, m] = o.in.split(':').map(Number), st = new Date(o.date + 'T00:00'); st.setHours(h, m);
   const mins = Math.max(0, Math.round((Date.now() - st) / 60000));
   return `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-color:var(--teal)">
@@ -838,7 +838,7 @@ function dnSync(srv) {
 }
 function dnState() {
   const N = S.dn;
-  if (N.err) return '<span style="color:#c62828">עוד לא נשמר – אנסה שוב</span>';
+  if (N.err) return '<span style="color:var(--danger)">עוד לא נשמר – אנסה שוב</span>';
   if (N.p || N.text !== N.saved) return 'שומר…';
   if (!openShift() && S.hours.rows.some(x => x.date === N.date && x.out)) return 'הדוח כבר נשלח. הערה חדשה תופיע בדוח באפליקציה, בלי מייל נוסף';
   return N.saved ? '&#x2713; נשמר' : 'נשמר לבד, ונכנס לדוח שנשלח ביציאה';
@@ -880,7 +880,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 function exitDlg() {
   const old = document.getElementById('exitDlg'); if (old) old.remove();
   const box = document.createElement('div'); box.id = 'exitDlg';
-  box.style.cssText = 'position:fixed;inset:0;z-index:45;background:rgba(0,30,90,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+  box.style.cssText = 'position:fixed;inset:0;z-index:45;background:var(--shade);display:flex;align-items:center;justify-content:center;padding:16px';
   box.innerHTML = `<div class="card" style="max-width:420px;width:100%;margin:0">
     <b style="font-size:18px">לסיים את המשמרת?</b><div class="muted" style="margin:4px 0 8px">הדוח היומי יישלח עכשיו. יש משהו להוסיף לו?</div>
     <textarea id="exText" data-old="1" rows="5" maxlength="1500" placeholder="הערות לדוח היומי">${esc(S.dn ? S.dn.text : '')}</textarea>
@@ -980,7 +980,7 @@ function bonusPopup() {
   const box = document.getElementById('celebrate');
   const who = S.data.me === SELLER ? 'הבונוס שלך' : 'הבונוס של נריה';
   box.innerHTML = `<div class="boom">&#x1F680;</div><div class="sale-line"><b>${who} החודש עלה ל־${money(bonus)}!</b></div>
-    <button class="btn teal" style="margin-top:10px" onclick="document.getElementById('celebrate').classList.remove('open')">יש! &#x1F44F;</button>`;
+    <button class="btn" style="margin-top:10px" onclick="document.getElementById('celebrate').classList.remove('open')">יש! &#x1F44F;</button>`;
   box.classList.add('open');
 }
 function viewSalary() { return `<h2>שעות ושכר</h2>${salaryBody()}`; }
@@ -1145,8 +1145,8 @@ function crmHead(r) {
   return `<div class="card crmhead">
     <div class="crmline"><span class="badge">מקור: ${esc(v(r, 'AE') || 'לא ידוע')}</span>${temps}<span class="nextstep ${ns.cls}">הצעד הבא: <b>${ns.txt}</b></span></div>
     ${r.stale ? `<div class="stale">&#x26A0; לא דיברו שבוע – הקשר האחרון ${daysAgo(r.lastTouch)}</div>` : ''}
-    <div class="muted" style="margin-top:6px">${callLine}${cs.noAns ? ` · <b style="color:#c62828">${cs.noAns} ניסיונות בלי מענה</b>` : ''}</div>
-    ${r.active ? `<div class="row" style="margin-top:8px"><button class="btn teal" onclick="callResult(true)">&#x2713; ענה</button>
+    <div class="muted" style="margin-top:6px">${callLine}${cs.noAns ? ` · <b class="mark">${cs.noAns} ניסיונות בלי מענה</b>` : ''}</div>
+    ${r.active ? `<div class="row" style="margin-top:8px"><button class="btn" onclick="callResult(true)">&#x2713; ענה</button>
       <button class="btn light danger" onclick="callResult(false)">&#x2717; לא ענה</button>
       <span class="muted" style="font-size:12px">אחרי שיחה. מה שכתוב בתיבת ההערה נרשם יחד. "לא ענה" קובע חזרה בעוד שעה</span></div>` : ''}
   </div>`;
@@ -1164,7 +1164,7 @@ function nextCard(r) {
   const wd = day ? new Date(day + 'T12:00').getDay() : -1;
   const now = !k && !cb ? '<span class="muted">עוד לא נקבע</span>'
     : !day ? `<b>${esc(k)}</b>`
-    : `<b style="${late || wd === 5 || wd === 6 ? 'color:#c62828' : ''}">${dayName(day)} ${dispDate(day)}${hebP(day)}</b>${cb ? ` <b>בשעה ${hm}</b>${cb.by && cb.by !== S.data.me ? ' · נקבע ע"י ' + esc(cb.by) : ''}` : canTime ? ', בלי שעה' : ''}${late ? ' <span class="badge red">באיחור</span>' : ''}`;
+    : `<b style="${late || wd === 5 || wd === 6 ? 'background:var(--app-alert-bg);border-radius:var(--radius-sm);padding:1px 6px' : ''}">${dayName(day)} ${dispDate(day)}${hebP(day)}</b>${cb ? ` <b>בשעה ${hm}</b>${cb.by && cb.by !== S.data.me ? ' · נקבע ע"י ' + esc(cb.by) : ''}` : canTime ? ', בלי שעה' : ''}${late ? ' <span class="badge red">באיחור</span>' : ''}`;
   const chip = (txt, js, on) => `<button class="btn ${on ? '' : 'light'}" onclick="${js}">${txt}</button>`;
   const picker = 'onpointerdown="this.dataset.typed=\'\'" onkeydown="nextKey(this,event)" onchange="nextChange(this)" onblur="nextBlur(this)"';
   const fut = day && day >= t0 ? day : ''; // בלוח מוצג רק תאריך עתידי, כדי שייפתח על החודש הנוכחי
@@ -1228,7 +1228,7 @@ function callResult(answered) {
   openLead(S.current.row, true);
   if (answered) {
     const c = document.getElementById('nextCard');
-    if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.style.outline = '3px solid #F29900'; setTimeout(() => { c.style.outline = ''; }, 2500); }
+    if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.style.outline = '3px solid var(--amber)'; setTimeout(() => { c.style.outline = ''; }, 2500); }
   }
 }
 function setTemp(temp) {
@@ -1310,7 +1310,7 @@ function closeLead(fromHistory) {
     if (confirm('לליד הזה אין תאריך חזרה או מלאי.\n\nאישור = לקבוע עכשיו\nביטול = לצאת בלי תאריך')) {
       if (window.PWA && fromHistory) history.pushState({ view: S.view, lead: S.currentId || S.current.row }, '');
       const c = document.getElementById('nextCard');
-      if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.style.outline = '3px solid #F29900'; setTimeout(() => { c.style.outline = ''; }, 2500); }
+      if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.style.outline = '3px solid var(--amber)'; setTimeout(() => { c.style.outline = ''; }, 2500); }
       return;
     }
     S.touchedId = null;
@@ -1329,13 +1329,13 @@ function leadPanel(r) {
   const rel = related(r);
   return `<div class="top"><button class="btn ghost" onclick="closeLead()">&#x2192; חזרה</button><h2>${esc(v(r, 'A') || '(ללא שם)')}</h2></div>
   ${crmHead(r)}
-  ${r.never ? `<div class="card" style="background:#F3EDFF;border-color:#B79CF0;color:#4A1FA0"><b>&#x1F44B; עוד אף אחד לא יצר קשר עם הליד הזה.</b> זה הזמן להתקשר. אחרי השיחה רושמים הערה, והסימון יורד.</div>` : ''}
+  ${r.never ? `<div class="card" style="background:var(--app-debtors-bg);border-color:var(--chart-8-insurance)"><b>&#x1F44B; עוד אף אחד לא יצר קשר עם הליד הזה.</b> זה הזמן להתקשר. אחרי השיחה רושמים הערה, והסימון יורד.</div>` : ''}
   <div class="card">
     <div>${statusBadge(r)}<span class="badge">${esc(v(r, 'G'))}</span><span class="badge">מטפל: ${esc(C || '—')}</span>${dueBadge(r)}</div>
     <div class="muted" style="margin-top:6px">שורה ${r.row} · תחילה ${esc(v(r, 'J') || '—')}${v(r, 'L') ? ' · סיום ' + esc(v(r, 'L')) : ''}${v(r, 'AE') ? ' · ערוץ: ' + esc(v(r, 'AE')) : ''}</div>
     <div class="row" style="margin-top:10px">
       ${phone ? `<a class="btn light" href="tel:${esc(phone)}" onclick="return dial(this)">${ICON.phone} ${esc(phone)}</a>
-        <a class="btn light" style="color:#128C7E" ${waAttrs(phone)}>${ICON.wa} וואטסאפ</a>
+        <a class="btn light" ${waAttrs(phone)}>${ICON.wa} וואטסאפ</a>
         <button class="btn teal" onclick="pickTemplate()">${ICON.wa} &#x2709; שלח טקסט מוכן</button>
         <button class="btn ghost" onclick="saveContact()" title="שמירת המספר באנשי הקשר בטלפון">&#x1F4BE; שמירה באנשי קשר</button>` : clientEmail(r) ? `<span class="muted">אין טלפון</span> <button class="btn teal" onclick="pickTemplate()">&#x2709; שלח טקסט מוכן במייל</button>` : '<span class="muted">אין טלפון</span>'}
       ${phone2 ? `<a class="btn ghost" href="tel:${esc(phone2)}" onclick="return dial(this)">${ICON.phone} ${esc(phone2)}</a>` : ''}
@@ -1406,7 +1406,7 @@ function recCard(r) {
 function recProg(text, pct, extra) {
   const el = document.getElementById('recProg'); if (!el) return;
   el.innerHTML = `<div style="margin-top:8px"><div class="muted">${text}</div>` +
-    (pct >= 0 ? `<div style="height:8px;background:#E6ECF5;border-radius:4px;margin-top:4px;overflow:hidden"><div style="height:100%;width:${Math.round(pct)}%;background:linear-gradient(90deg,#003DB8,#14CCAB)"></div></div>` : '') +
+    (pct >= 0 ? `<div style="height:8px;background:var(--line);border-radius:var(--radius-pill);margin-top:4px;overflow:hidden"><div style="height:100%;width:${Math.round(pct)}%;background:var(--teal)"></div></div>` : '') +
     (extra || '') + '</div>';
 }
 function audioDuration(file) {
@@ -1433,7 +1433,7 @@ function recStateHtml(id) {
   const s = (S.data.recStatus || {})[id] || {};
   if (s.pending) setTimeout(() => { if (S.current && v(S.current, 'AO') === id) pollRec(id, ref()); }, 0);
   if (s.pending) return `<div class="notes" style="margin-top:8px">&#x23F3; הקלטה בעיבוד ברקע: התמלול והסיכום ייכנסו לכרטיס לבד, בדרך כלל תוך כמה דקות. אפשר לסגור את האפליקציה.</div>`;
-  if (s.error) return `<div class="notes" style="margin-top:8px;color:#b00">&#x26A0; עיבוד ההקלטה האחרונה נכשל: ${esc(heErr(s.error))}. אפשר להעלות אותה שוב.</div>`;
+  if (s.error) return `<div class="notes" style="margin-top:8px;color:var(--danger)">&#x26A0; עיבוד ההקלטה האחרונה נכשל: ${esc(heErr(s.error))}. אפשר להעלות אותה שוב.</div>`;
   return '';
 }
 const sleep = ms => new Promise(ok => setTimeout(ok, ms));
@@ -1498,7 +1498,7 @@ const MIC_MAX_SEC = 60 * 60;
 function micHtml() {
   const m = S.mic; if (!m) return '';
   const sec = Math.floor((Date.now() - m.t0) / 1000), mm = Math.floor(sec / 60), ss = sec % 60;
-  return `<div class="notes" style="margin-top:8px;text-align:center"><div style="font-size:22px;font-weight:bold;color:#c00">&#x1F534; ${mm}:${ss < 10 ? '0' : ''}${ss}</div>
+  return `<div class="notes" style="margin-top:8px;text-align:center"><div style="font-size:22px;font-weight:bold;color:var(--danger)">&#x1F534; ${mm}:${ss < 10 ? '0' : ''}${ss}</div>
     <div class="muted">מקליט… המסך יישאר דלוק. עד 60 דקות.</div>
     <div class="row" style="justify-content:center;margin-top:8px"><button class="btn" onclick="stopMic(false)">&#x23F9; סיום ושליחה</button>
     <button class="btn ghost" onclick="stopMic(true)">&#x2715; ביטול</button></div></div>`;
@@ -1682,7 +1682,7 @@ function askEndReason(r) {
     const lead = r.isLead;
     S.erOpen = true;
     const wrap = document.createElement('div');
-    wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+    wrap.style.cssText = 'position:fixed;inset:0;background:var(--shade);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
     wrap.innerHTML = `<div class="card" style="max-width:420px;width:100%;margin:0">
       <h3 style="margin-top:0">${lead ? 'למה הליד נסגר?' : 'מה גרם ללקוח לסיים?'}</h3>
       <div class="muted" style="margin-bottom:8px">${esc(v(r, 'A'))} · ${esc(v(r, 'G'))}${lead ? '' : '<br>תאריך הסיום יהיה היום.'}</div>
@@ -1791,13 +1791,13 @@ function growthMenu() {
 }
 function pickDoc(k) {
   S.docKey = k; const d = curDoc();
-  document.querySelectorAll('.docpick').forEach(b => { const on = b.id === 'dp_' + k; b.style.background = on ? 'var(--blue)' : ''; b.style.color = on ? '#fff' : ''; });
+  document.querySelectorAll('.docpick').forEach(b => { const on = b.id === 'dp_' + k; b.style.background = on ? 'var(--blue)' : ''; b.style.color = on ? 'var(--on-blue)' : ''; });
   const r = S.current, phone = v(r, 'E'), email = clientEmail(r);
   // וואטסאפ בשני שלבים (שמואל 15.12.26): 1. פותחים את השיחה ושולחים את המשפט – השיחה עולה ראשונה. 2. מצרפים את הקובץ – בוחרים את השיחה הראשונה.
   document.getElementById('docActs').innerHTML = `<div style="margin-top:8px"><div class="muted">לשלוח ללקוח את דף "${esc(d.label)}" כקובץ PDF:</div>
     ${phone ? `<div class="row" style="margin-top:6px;align-items:center"><span class="muted">וואטסאפ:</span>
-      <button class="btn light" style="color:#128C7E" onclick="growthWaOpen()">${ICON.wa} 1. פתח שיחה ושלח את ההודעה</button>
-      <button class="btn light" style="color:#128C7E" onclick="growthWa()">&#x1F4CE; 2. צרף את הקובץ</button></div>
+      <button class="btn light" onclick="growthWaOpen()">${ICON.wa} 1. פתח שיחה ושלח את ההודעה</button>
+      <button class="btn light" onclick="growthWa()">&#x1F4CE; 2. צרף את הקובץ</button></div>
       <div class="muted" style="font-size:12px">אחרי שלב 1 חוזרים לאפליקציה ולוחצים 2. ב-WhatsApp בוחרים את השיחה הראשונה ברשימה – זה הלקוח.</div>` : ''}
     <div class="row" style="margin-top:6px">${email ? `<button class="btn light" onclick="growthMail()">&#x2709; מייל עם הקובץ (${esc(email)})</button>` : '<span class="muted">אין מייל בשורה</span>'}
     <a class="btn ghost" href="${d.url}" target="_blank">צפייה בדף</a></div></div>`;
@@ -1843,7 +1843,7 @@ async function pickTemplate() {
     const phone = v(S.current, 'E'), email = clientEmail(S.current);
     box.innerHTML = '<label>בחר טקסט ולאן לשלוח:</label>' + tpls.map((t, i) => `<div class="row" style="margin-top:6px;align-items:center">
       <span style="flex:1;min-width:140px;font-weight:600">${esc(t.title)}</span>
-      ${phone ? `<button class="btn light tplWa" data-i="${i}" style="color:#128C7E">${ICON.wa} וואטסאפ</button>` : ''}
+      ${phone ? `<button class="btn light tplWa" data-i="${i}">${ICON.wa} וואטסאפ</button>` : ''}
       ${email ? `<button class="btn light tplMail" data-i="${i}">&#x2709; מייל</button>` : ''}</div>`).join('') +
       (email ? '' : '<div class="muted" style="margin-top:6px">ללקוח אין מייל בגליון (עמודה D), ולכן אפשר לשלוח רק בוואטסאפ.</div>');
     box.querySelectorAll('.tplWa').forEach(b => b.onclick = () => waSend(phone, tpls[+b.dataset.i].text));
@@ -1920,15 +1920,15 @@ function leadMeetCard(r) {
   const paid = v(p, 'Q') === 'כן';
   const justBooked = S.leadMeetWa && S.leadMeetWa.row === r.row;
   return `<div class="card"><label>&#x1F4C5; פגישה עם אפרים</label>
-    <div>${v(p, 'L') ? 'מועד: <b>' + esc(v(p, 'L')) + '</b> · ' : ''}${v(p, 'O') ? 'סכום: ' + esc(v(p, 'O')) + ' ₪ · ' : ''}שולם: <b style="color:${paid ? '#0a7' : '#c00'}">${paid ? 'כן' : 'לא'}</b>${v(p, 'H') !== 'פעיל' ? ' · ' + esc(v(p, 'H')) : ''}</div>
+    <div>${v(p, 'L') ? 'מועד: <b>' + esc(v(p, 'L')) + '</b> · ' : ''}${v(p, 'O') ? 'סכום: ' + esc(v(p, 'O')) + ' ₪ · ' : ''}שולם: <b${paid ? '' : ' class="mark"'}>${paid ? 'כן' : 'לא'}</b>${v(p, 'H') !== 'פעיל' ? ' · ' + esc(v(p, 'H')) : ''}</div>
     <div class="muted" style="margin-top:4px">שורת הרכש (${esc(v(p, 'AO'))}) מתעדכנת אוטומטית. הליד נפתח ב-${esc(v(r, 'J'))} ונסגר ב-${esc(v(r, 'L'))}.</div>
     <div class="row" style="margin-top:8px">
-      ${!paid ? `<button class="btn teal" onclick="markMeetPaid(${p.row})">&#x2713; התשלום התקבל</button>` : ''}
+      ${!paid ? `<button class="btn" onclick="markMeetPaid(${p.row})">&#x2713; התשלום התקבל</button>` : ''}
       <button class="btn light" onclick="openLead(${p.row})">פתח את שורת הרכש</button></div>
-    ${v(p, 'H') === 'פעיל' && !v(p, 'L') ? `<div class="row" style="margin-top:8px"><span style="color:#b00">אין מועד לפגישה.</span>
+    ${v(p, 'H') === 'פעיל' && !v(p, 'L') ? `<div class="row" style="margin-top:8px"><span style="color:var(--danger)">אין מועד לפגישה.</span>
       <button class="btn" onclick="openLead(${p.row})">&#x1F4C5; לקבוע מועד חדש</button></div>` : ''}
     ${v(p, 'H') === 'פעיל' ? `<div class="row" style="margin-top:8px"><button class="btn ghost danger" onclick="cancelMeet(${p.row}, ${r.row})">&#x274C; ביטול הפגישה</button></div>` : ''}
-    ${justBooked ? `<div class="notes" style="margin-top:8px">&#x2705; ${esc(S.leadMeetWa.msg)}</div>${S.leadMeetWa.noEmail ? '<div class="muted" style="margin-top:6px;color:#b00">ללקוח אין מייל בגליון, ולכן הזימון לא נשלח אליו. שלח לו את הפרטים בוואטסאפ.</div>' : ''}${waMailRow(v(r, 'E'), clientEmail(r))}` : ''}
+    ${justBooked ? `<div class="notes" style="margin-top:8px">&#x2705; ${esc(S.leadMeetWa.msg)}</div>${S.leadMeetWa.noEmail ? '<div class="muted" style="margin-top:6px;color:var(--danger)">ללקוח אין מייל בגליון, ולכן הזימון לא נשלח אליו. שלח לו את הפרטים בוואטסאפ.</div>' : ''}${waMailRow(v(r, 'E'), clientEmail(r))}` : ''}
   </div>`;
 }
 /** ביטול פגישה (נריה ושמואל, 03.12.26): הפגישה נמחקת מהיומן, אפרים מקבל מייל, ונשאלים מה עושים עם הליד:
@@ -1937,7 +1937,7 @@ function soldLeadOf(p) { return S.rows.find(x => x.isLead && v(x, 'H') === 'נמ
 function askCancelChoice(p, lead) {
   return new Promise(resolve => {
     const wrap = document.createElement('div');
-    wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+    wrap.style.cssText = 'position:fixed;inset:0;background:var(--shade);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
     const paid = v(p, 'Q') === 'כן';
     const opt = (k, t, d) => `<button class="btn ${k === 'keep' ? '' : 'light'}" style="display:block;width:100%;text-align:right;margin-top:8px;padding:10px" data-k="${k}"><b>${t}</b><div class="muted" style="font-size:13px;font-weight:400">${d}</div></button>`;
     wrap.innerHTML = `<div class="card" style="max-width:440px;width:100%;margin:0">
@@ -2063,14 +2063,14 @@ async function pickSlot(date, time) {
   if (!box) return;
   S.lastWa = res.wa;
   box.innerHTML = `<div class="notes" style="margin-top:8px">&#x2705; ${again ? 'המועד עודכן' : 'הפגישה נקבעה'}: ${ddmm(date)}${hebP(date)} בשעה ${time} (${m === 'zoom' ? 'זום' : 'פרונטלי'}). ${r.isLead ? 'נפתחה שורת "רכש פגישה" (לא שולם) – זו השורה שפתוחה עכשיו.' : 'התאריך נכתב בעמודה L.'}</div>
-    ${res.noEmail ? '<div class="muted" style="margin-top:6px;color:#b00">ללקוח אין מייל בגליון, ולכן הזימון לא נשלח אליו. שלח לו את הפרטים בוואטסאפ.</div>' : ''}
+    ${res.noEmail ? '<div class="muted" style="margin-top:6px;color:var(--danger)">ללקוח אין מייל בגליון, ולכן הזימון לא נשלח אליו. שלח לו את הפרטים בוואטסאפ.</div>' : ''}
     ${waMailRow(phone, clientEmail(r))}`;
 }
 /** כפתורי שליחת פרטי הפגישה (S.lastWa) ללקוח: וואטסאפ ו/או מייל */
 function waMailRow(phone, email) {
   if (!phone && !email) return '';
   return `<div class="row" style="margin-top:8px">
-    ${phone ? `<button class="btn teal" onclick="waSend(${jsq(phone)}, S.lastWa)">${ICON.wa} שלח ללקוח בוואטסאפ: מועד, שאלון ותשלום</button>` : ''}
+    ${phone ? `<button class="btn" onclick="waSend(${jsq(phone)}, S.lastWa)">${ICON.wa} שלח ללקוח בוואטסאפ: מועד, שאלון ותשלום</button>` : ''}
     ${email ? `<button class="btn light" onclick="mailSend(${jsq(email)}, 'פגישת פיצוח אסטרטגית – יעדים', S.lastWa)">&#x2709; שלח במייל</button>` : ''}</div>`;
 }
 
@@ -2102,7 +2102,7 @@ function saleForm(r) {
   <label class="check"><input type="checkbox" id="s_refund"> עם החזר אם נכנס לליווי <span class="muted">(נרשם בהערות הגבייה)</span></label>
   <label>הערה לשורת הרכש</label><textarea id="s_note"></textarea>
   <div class="muted" style="margin:6px 2px">שורת הליד תסומן "נמכר" עם תאריך סיום היום, ותיפתח שורת רכש חדשה עם פרטי הלקוח וסיכום השיחה. תישלח הודעה לאפרים ולנריה, תיפתח משימה ב"משימות שמואל", ובפגישה או ליווי – גם תיקיית לקוח (אם עוד אין).</div>
-  <button class="btn teal" onclick="sale()">צור שורת רכש</button>`;
+  <button class="btn" onclick="sale()">צור שורת רכש</button>`;
 }
 async function sale() {
   const g = id => document.getElementById(id).value.trim();
@@ -2176,7 +2176,7 @@ function viewNew() {
     </div>
     <label>הערה ראשונה</label><textarea id="n_note"></textarea>
     <div id="dup"></div>
-    <div class="row" style="margin-top:10px"><button class="btn teal" onclick="newLead(false)">שמור ליד</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn" onclick="newLead(false)">שמור ליד</button></div>
   </div>`;
 }
 function initNew() { }
@@ -2214,8 +2214,8 @@ const pendMeets = () => (S.data && S.data.meetings) || [];
 function meetBanner() {
   const n = pendMeets().length;
   if (!n) return '';
-  return `<div class="card" style="border:2px solid #c62828;cursor:pointer;margin-bottom:10px" onclick="S.meetLater=false;showMeetings(true)">
-    <b style="color:#c62828">&#x1F4CB; ${n === 1 ? 'פגישה אחת ממתינה' : n + ' פגישות ממתינות'} לעדכון</b>
+  return `<div class="card" style="background:var(--app-alert-bg);border-color:var(--amber);cursor:pointer;margin-bottom:10px" onclick="S.meetLater=false;showMeetings(true)">
+    <b>&#x1F4CB; ${n === 1 ? 'פגישה אחת ממתינה' : n + ' פגישות ממתינות'} לעדכון</b>
     <div class="muted">${pendMeets().map(m => esc(m.name)).join(' · ')} – לחץ כדי לעדכן</div></div>`;
 }
 function showMeetings(force) {
@@ -2224,7 +2224,7 @@ function showMeetings(force) {
   S.meetIdx = 0; S.meetStep = 'held';
   const wrap = document.createElement('div');
   wrap.id = 'meetBox';
-  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,30,90,.45);z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto';
+  wrap.style.cssText = 'position:fixed;inset:0;background:var(--shade);z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto';
   document.body.appendChild(wrap);
   meetRender();
 }
@@ -2246,12 +2246,12 @@ function meetRender() {
   const l = pendMeets(), big = 'display:block;width:100%;margin:6px 0;text-align:right';
   let body = '';
   if (S.meetStep === 'held') body = `<h3 style="margin:6px 0">הפגישה התקיימה?</h3>
-      <button class="btn teal" style="${big}" onclick="S.meetStep='doc';meetRender()">&#x2713; כן, הפגישה התקיימה</button>
+      <button class="btn" style="${big}" onclick="S.meetStep='doc';meetRender()">&#x2713; כן, הפגישה התקיימה</button>
       <button class="btn light" style="${big}" onclick="meetResched()">&#x1F4C5; נדחתה – לקבוע מועד חדש</button>
       <button class="btn light" style="${big}" onclick="S.meetStep='noshow';meetRender()">&#x2717; לא התקיימה</button>`;
   else if (S.meetStep === 'doc') body = `<h3 style="margin:6px 0">מילאת את סיכום הפגישה במסמך "סיכומי פגישות" של הלקוח?</h3>
       <button class="btn light" style="${big}" onclick="meetOpenDoc()">&#x1F4C4; פתח את מסמך הסיכומים</button>
-      <button class="btn teal" style="${big}" onclick="S.meetStep='follow';S.meetG='ליד ליווי מקיף';S.meetC='';meetRender()">&#x2713; כן, הסיכום במסמך</button>`;
+      <button class="btn" style="${big}" onclick="S.meetStep='follow';S.meetG='ליד ליווי מקיף';S.meetC='';meetRender()">&#x2713; כן, הסיכום במסמך</button>`;
   else if (S.meetStep === 'follow') {
     const q = [['שבוע', 7], ['שבועיים', 14], ['חודש', 30]];
     body = `<h3 style="margin:6px 0">לפתוח ליד ליווי?</h3>
@@ -2262,7 +2262,7 @@ function meetRender() {
       <div class="row" style="margin-top:6px"><span class="muted">תאריך חזרה:</span>
         ${q.map(([t, d]) => `<button class="btn light" onclick="document.getElementById('meetK').value='${iso(addDays(today0(), d))}';showMeetDay()">${t}</button>`).join('')}
         <input type="date" id="meetK" value="${S.meetK || iso(addDays(today0(), 7))}" oninput="showMeetDay()" onchange="showMeetDay()"><span id="meetKDay" class="muted"></span></div>
-      <button class="btn teal" style="${big};margin-top:10px" onclick="meetSave('follow')">&#x2713; אישור – לפתוח ${esc(S.meetG)}${S.meetC ? ' אצל ' + esc(S.meetC) : ''} ולסגור את הפגישה</button>
+      <button class="btn" style="${big};margin-top:10px" onclick="meetSave('follow')">&#x2713; אישור – לפתוח ${esc(S.meetG)}${S.meetC ? ' אצל ' + esc(S.meetC) : ''} ולסגור את הפגישה</button>
       <button class="btn light" style="${big}" onclick="meetSave('none')">לא לפתוח ליד ליווי – רק לסגור את הפגישה</button>`;
   } else if (S.meetStep === 'noshow') body = `<h3 style="margin:6px 0">הפגישה לא התקיימה</h3>
       <div class="muted">שורת "רכש פגישה" תעבור ל"סיום" (סיבה: הפגישה לא התקיימה). אם רוצים לנסות לקבוע שוב – עדיף "נדחתה".</div>
@@ -2283,7 +2283,7 @@ function showMeetDay() {
   if (!el || !out) return;
   S.meetK = el.value;
   const d = dayName(el.value), wk = /שישי|שבת/.test(d);
-  out.textContent = d; out.style.color = wk ? '#c62828' : ''; out.style.fontWeight = wk ? '700' : '';
+  out.textContent = d; out.style.background = wk ? 'var(--app-alert-bg)' : ''; out.style.fontWeight = wk ? '700' : '';
 }
 function meetRow(m) { return S.rows.find(x => v(x, 'AO') === m.id) || rowByNum(m.row); }
 function meetRef(m) { const r = meetRow(m); return { row: r ? r.row : m.row, fp: r ? r.fp : '', id: m.id }; }
@@ -2318,10 +2318,10 @@ async function meetSave(kind) {
   const say = (html, bg) => {
     let el = document.getElementById('meetMsg');
     if (!el && box) { el = document.createElement('div'); el.id = 'meetMsg'; box.appendChild(el); }
-    if (el) { el.style.cssText = `margin-top:10px;padding:10px 12px;border-radius:10px;font-weight:700;background:${bg}`; el.innerHTML = html; }
+    if (el) { el.style.cssText = `margin-top:10px;padding:10px 12px;border-radius:var(--radius-md);font-weight:700;background:${bg}`; el.innerHTML = html; }
   };
   btns.forEach(b => b.disabled = true);
-  say('<span style="display:inline-flex;align-items:center;gap:10px;font-size:17px;color:#003DB8"><span class="sp" style="width:20px;height:20px;border:3px solid #DCE6FA;border-top-color:#14CCAB;border-radius:50%;animation:ldspin .8s linear infinite;display:inline-block"></span>שומר…</span>', '#fff;border:2px solid #14CCAB;border-top:5px solid #003DB8');
+  say('<span style="display:inline-flex;align-items:center;gap:10px;font-size:17px;color:var(--blue)"><span class="sp" style="width:20px;height:20px;border-width:3px;display:inline-block"></span>שומר…</span>', 'var(--surface);border:2px solid var(--blue)');
   try {
     const res = await call('meetDone', a);
     (res.rows || []).forEach(patchRow);
@@ -2329,11 +2329,11 @@ async function meetSave(kind) {
     saveCache();
     S.meetStep = 'held'; S.meetK = '';
     const more = pendMeets().length;
-    say(`&#x2705; נשמר: ${esc(okMsg)}${more ? '<div style="font-weight:400;margin-top:4px">עוברים לפגישה הבאה…</div>' : ''}`, '#E3F6D7');
+    say(`&#x2705; נשמר: ${esc(okMsg)}${more ? '<div style="font-weight:400;margin-top:4px">עוברים לפגישה הבאה…</div>' : ''}`, 'var(--app-btn-invoices)');
     setTimeout(() => { if (pendMeets().length) meetRender(); else meetClose(); render(); }, 1500);
   } catch (e) {
     btns.forEach(b => b.disabled = false);
-    say('&#x26A0; לא נשמר: ' + esc(heErr(e.message || String(e))) + '<div style="font-weight:400;margin-top:4px">אפשר לנסות שוב.</div>', '#FDE7E7');
+    say('&#x26A0; לא נשמר: ' + esc(heErr(e.message || String(e))) + '<div style="font-weight:400;margin-top:4px">אפשר לנסות שוב.</div>', 'var(--danger-bg)');
   }
 }
 /* ---------- פניות שירות (19.11.26) ---------- */
@@ -2341,7 +2341,7 @@ function serviceStatusCard(r) {
   const H = v(r, 'H'), C = v(r, 'C');
   return `<div class="card"><label>&#x1F6CE; פניית שירות · ${H === 'פעיל' ? 'פתוחה' : 'טופלה'}</label>
     ${H === 'פעיל' ? `<textarea id="svcDone" placeholder="איך הפנייה טופלה? (חובה)"></textarea>
-      <div class="row" style="margin-top:6px"><button class="btn teal" onclick="serviceDone()">&#x2713; טופל – לסגור את הפנייה</button></div>`
+      <div class="row" style="margin-top:6px"><button class="btn" onclick="serviceDone()">&#x2713; טופל – לסגור את הפנייה</button></div>`
       : `<div class="row"><button class="btn light" onclick="setStatus('פעיל')">לפתוח מחדש</button></div>`}
     <label>העברה לטיפול</label>
     <div class="row">${S.data.handlers.map(h => `<button class="btn ${h === C ? 'on' : 'light'}" ${h === C ? 'disabled' : ''} onclick="transfer('${h}')">${h}</button>`).join('')}</div></div>`;
@@ -2363,7 +2363,7 @@ function serviceNewCard(r) {
     <div class="row" style="margin-top:6px"><span class="muted">תאריך חזרה:</span>
       ${q.map(([t, d]) => `<button class="btn light" onclick="document.getElementById('svcK').value='${iso(addDays(today0(), d))}'">${t}</button>`).join('')}
       <input type="date" id="svcK" value="${iso(addDays(today0(), 1))}" style="max-width:170px"></div>
-    <div class="row" style="margin-top:8px"><button class="btn teal" onclick="serviceNew()">&#x2713; פתח פניית שירות</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn" onclick="serviceNew()">&#x2713; פתח פניית שירות</button></div>
   </details></div>`;
 }
 async function serviceNew() {
@@ -2417,7 +2417,7 @@ function viewSvc() {
   return `<h2>&#x1F6CE; פניית שירות חדשה</h2>
   <div class="card" style="text-align:center">
     ${dict === 'wait' ? '<div class="muted">מתמלל ומבין את ההכתבה…</div>'
-      : dict ? `<div style="font-size:22px;font-weight:bold;color:#c00">&#x1F534; ${Math.floor(dictSec / 60)}:${String(dictSec % 60).padStart(2, '0')}</div>
+      : dict ? `<div style="font-size:22px;font-weight:bold;color:var(--danger)">&#x1F534; ${Math.floor(dictSec / 60)}:${String(dictSec % 60).padStart(2, '0')}</div>
         <div class="row" style="justify-content:center;margin-top:6px"><button class="btn" onclick="dictStop(false)">&#x23F9; סיום</button><button class="btn ghost" onclick="dictStop(true)">&#x2715; ביטול</button></div>`
       : `<button class="btn" style="font-size:17px;padding:10px 18px" onclick="dictStart()">&#x1F3A4; הכתבה בקול</button>
         <div class="muted" style="margin-top:6px">למשל: "לקוח ישראל ישראלי, ביקש חשבונית על נובמבר, חזרה ביום ראשון"</div>`}
@@ -2439,7 +2439,7 @@ function viewSvc() {
       ${q.map(([t, d]) => `<button class="btn light${st.K === iso(addDays(today0(), d)) ? ' on' : ''}" onclick="svcState().K='${iso(addDays(today0(), d))}';render()">${t}</button>`).join('')}
       <input type="date" value="${st.K}" style="max-width:170px" onchange="svcState().K=this.value;render()"></div>
     ${st.K ? `<div class="muted" style="margin-top:4px">${dayName(st.K)}, ${ddmm(st.K)}</div>` : ''}
-    <div class="row" style="margin-top:10px"><button class="btn teal" onclick="svcSubmit()">&#x2713; פתח פניית שירות</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn" onclick="svcSubmit()">&#x2713; פתח פניית שירות</button></div>
   </div>`;
 }
 async function svcSubmit() {
@@ -2512,8 +2512,8 @@ function mmssOf(sec) { sec = Math.floor(sec); return Math.floor(sec / 60) + ':' 
 function asCard() {
   const d = S.dict && S.dict !== 'wait' && S.dict.target === 'as' ? S.dict : null;
   const a = S.as || {};
-  return `<div class="card" style="border:2px solid #14CCAB">
-    ${d ? `<div style="text-align:center"><div style="font-size:22px;font-weight:bold;color:#c00">&#x1F534; <span id="asT">${mmssOf((Date.now() - d.t0) / 1000)}</span></div>
+  return `<div class="card" style="border-color:var(--teal)">
+    ${d ? `<div style="text-align:center"><div style="font-size:22px;font-weight:bold;color:var(--danger)">&#x1F534; <span id="asT">${mmssOf((Date.now() - d.t0) / 1000)}</span></div>
         <div class="row" style="justify-content:center;margin-top:6px"><button class="btn" onclick="dictStop(false)">&#x23F9; סיום ושליחה</button><button class="btn ghost" onclick="dictStop(true)">&#x2715; ביטול</button></div></div>`
     : a.busy ? `<div class="muted" style="text-align:center;padding:8px">&#x23F3; חושב… (כ-15 שניות)</div>`
     : `<div class="row" style="flex-wrap:nowrap;gap:6px"><button class="btn" style="flex:none;font-size:16px" onclick="dictStart('as')" title="הקלטה">&#x1F3A4; הקלטה</button>
@@ -2565,7 +2565,7 @@ function asResult(r) {
       ${r.alts.length ? `<div class="muted" style="margin-top:4px">${row ? 'או אולי:' : 'בחר:'}</div>${r.alts.map(rowByNum).filter(Boolean).map(x => `<div class="card lead" style="padding:6px 10px;margin:3px 0" onclick="asPickRow(${x.row})"><div class="main"><div class="name">${esc(v(x, 'A'))}</div><div class="sub">${esc(productName(v(x, 'G')))}${v(x, 'C') ? ' · ' + esc(v(x, 'C')) : ''}</div></div></div>`).join('')}` : ''}
       <label>הערה לסיכום</label><textarea id="asNote" oninput="S.as.res.note=this.value">${esc(r.note)}</textarea>
       <label>תאריך חזרה (לא חובה)</label><input type="date" value="${r.K}" style="max-width:170px" onchange="S.as.res.K=this.value;render()">${r.K ? ` <span class="muted">${dayName(r.K)}</span>` : ''}
-      <div class="row" style="margin-top:8px"><button class="btn teal" onclick="asSaveNote()" ${row ? '' : 'disabled'}>&#x2713; שמור</button>${close}</div>`;
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="asSaveNote()" ${row ? '' : 'disabled'}>&#x2713; שמור</button>${close}</div>`;
   }
   if (r.intent === 'edit') {
     const row = r.row && rowByNum(r.row);
@@ -2575,7 +2575,7 @@ function asResult(r) {
         : `<div class="muted">לא מצאתי בוודאות את "${esc(r.heard)}".</div>`}
       ${r.alts.length ? `<div class="muted" style="margin-top:4px">${row ? 'או אולי:' : 'בחר:'}</div>${r.alts.map(rowByNum).filter(Boolean).map(x => `<div class="card lead" style="padding:6px 10px;margin:3px 0" onclick="asPickRow(${x.row})"><div class="main"><div class="name">${esc(v(x, 'A'))}</div><div class="sub">${esc(productName(v(x, 'G')))}${v(x, 'C') ? ' · ' + esc(v(x, 'C')) : ''}</div></div></div>`).join('')}` : ''}
       ${Object.entries(r.edit || {}).map(([c, val]) => `<label>${names[c]}${row && v(row, c) ? ' <span class="muted">(עכשיו: ' + esc(v(row, c)) + ')</span>' : ''}</label><input value="${esc(val)}" oninput="S.as.res.edit['${c}']=this.value">`).join('')}
-      <div class="row" style="margin-top:8px"><button class="btn teal" onclick="asSaveEdit()" ${row ? '' : 'disabled'}>&#x2713; שמור</button>${close}</div>`;
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="asSaveEdit()" ${row ? '' : 'disabled'}>&#x2713; שמור</button>${close}</div>`;
   }
   // שאלה / לא ברור
   return `${heard}<div style="margin-top:8px;font-size:17px"><b>${esc(r.answer || 'לא הבנתי. נסה לנסח אחרת.')}</b></div>
