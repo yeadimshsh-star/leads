@@ -382,7 +382,7 @@ function saveDraft(el) {
 function restoreDrafts(root) {
   const d = restore(DRAFT_KEY) || {};
   // נריה 16.12.26: שדה קובץ (העלאת הקלטה) נשמר כטיוטה, והשחזור שלו זרק שגיאה – שדות קובץ לא נכנסים לטיוטות
-  root.querySelectorAll('textarea[id], input[id]:not([type=date]):not([type=checkbox]):not([type=file])').forEach(el => {
+  root.querySelectorAll('textarea[id], input[id]:not([type=date]):not([type=time]):not([type=checkbox]):not([type=file])').forEach(el => {
     if (d[draftKey(el)] && !el.value) { el.value = d[draftKey(el)]; el.classList.add('changed'); }
     el.addEventListener('input', () => saveDraft(el));
   });
@@ -1151,18 +1151,58 @@ function crmHead(r) {
       <span class="muted" style="font-size:12px">אחרי שיחה. מה שכתוב בתיבת ההערה נרשם יחד. "לא ענה" קובע חזרה בעוד שעה</span></div>` : ''}
   </div>`;
 }
-/* "חזור אליו" עם שעה – בתוך כרטיס תאריך החזרה */
-function callbackBox(r) {
-  if (!r.active) return '';
-  const cb = cbOf(r);
-  const pre = cb ? (() => { const d = new Date(cb.t); return iso(d) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); })() : '';
-  return `<label>&#x23F0; חזור אליו בשעה${cb ? ` (כרגע: <b>${esc(fmtCb(cb.t))}</b>${cb.by && cb.by !== S.data.me ? ' · נקבע ע"י ' + esc(cb.by) : ''})` : ''}</label>
-    <div class="row"><button class="btn light" onclick="callIn(60)">בעוד שעה</button><button class="btn light" onclick="callIn(120)">בעוד שעתיים</button>
-      <button class="btn light" onclick="callTomorrow10()">מחר ב-10:00</button>
-      ${cb ? `<button class="btn ghost" onclick="setCall(0)">ביטול החזרה</button>` : ''}</div>
-    <div class="row" style="margin-top:6px"><input type="datetime-local" id="cbAt" style="max-width:230px" value="${pre}">
-      <button class="btn" onclick="callPick()">&#x2713; קבע</button></div>
-    <div class="muted" style="font-size:12px;margin:2px 0 10px">בשעה הזו הליד קופץ למעלה באפליקציה, ותאריך החזרה מתעדכן.</div>`;
+/* "מתי לחזור אליו?" (שמואל, 23.12.26): חלק אחד במקום שניים. קודם יום (נשמר מיד, בלי שעה), ואז שעה רק אם רוצים. */
+const NEXT_HOURS = ['10:00', '12:00', '16:00'];
+const atTime = (day, hm) => new Date(day + 'T' + hm).getTime();
+function nextCard(r) {
+  const k = v(r, 'K'), cb = cbOf(r), day = cb ? iso(new Date(cb.t)) : toIso(k), t0 = iso(today0());
+  // "ראשון הקרוב" (אפרים, 19.11.26): הלקוח אומר "דבר איתי שבוע הבא". ביום ראשון עצמו – ראשון של השבוע הבא
+  const toSun = (7 - today0().getDay()) % 7 || 7;
+  const quick = [['היום', 0], ['מחר', 1], ['3 ימים', 3], ['ראשון הקרוב', toSun], ['שבוע', 7], ['שבועיים', 14], ['חודש', 30]].map(([t, d]) => [t, iso(addDays(today0(), d))]);
+  const hm = cb ? pad2(new Date(cb.t).getHours()) + ':' + pad2(new Date(cb.t).getMinutes()) : '';
+  const late = r.active && (cb ? cb.t <= Date.now() : !!day && day < t0), canTime = r.follow && r.active;
+  const wd = day ? new Date(day + 'T12:00').getDay() : -1;
+  const now = !k && !cb ? '<span class="muted">עוד לא נקבע</span>'
+    : !day ? `<b>${esc(k)}</b>`
+    : `<b style="${late || wd === 5 || wd === 6 ? 'color:#c62828' : ''}">${dayName(day)} ${dispDate(day)}${hebP(day)}</b>${cb ? ` <b>בשעה ${hm}</b>${cb.by && cb.by !== S.data.me ? ' · נקבע ע"י ' + esc(cb.by) : ''}` : canTime ? ', בלי שעה' : ''}${late ? ' <span class="badge red">באיחור</span>' : ''}`;
+  const chip = (txt, js, on) => `<button class="btn ${on ? '' : 'light'}" onclick="${js}">${txt}</button>`;
+  const picker = 'onpointerdown="this.dataset.typed=\'\'" onkeydown="nextKey(this,event)" onchange="nextChange(this)" onblur="nextBlur(this)"';
+  const fut = day && day >= t0 ? day : ''; // בלוח מוצג רק תאריך עתידי, כדי שייפתח על החודש הנוכחי
+  const time = canTime && fut ? `<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:4px">
+    <label>&#x23F0; להוסיף שעה? (לא חובה)</label>
+    <div class="row">${day === t0 ? chip('בעוד שעה', 'callIn(60)') + chip('בעוד שעתיים', 'callIn(120)') : ''}
+      ${NEXT_HOURS.filter(h => atTime(day, h) > Date.now()).map(h => chip(h, `nextTime('${h}')`, h === hm)).join('')}
+      ${cb ? chip('בלי שעה', 'setCall(0)') : ''}</div>
+    <div class="row" style="margin-top:6px"><label style="margin:0" for="nextHour">שעה אחרת:</label><input type="time" id="nextHour" style="max-width:130px" value="${hm}" data-saved="${hm}" ${picker}></div>
+    <div class="muted" style="font-size:12px;margin-top:2px">עם שעה – הליד קופץ למעלה באפליקציה בזמן שנקבע. בלי שעה – מופיע ברשימה של אותו יום.</div></div>` : '';
+  return `<div class="card" id="nextCard">
+    <label>&#x1F4C5; מתי לחזור אליו?</label>
+    <div class="row" style="margin-bottom:8px;flex-wrap:nowrap"><span style="flex:1">${now}</span>${k || cb ? `<button class="btn ghost" onclick="setNext('')">נקה</button>` : ''}</div>
+    <div class="row">${quick.map(([t, d]) => chip(t, `setNext('${d}')`, d === day)).join('')}${chip('מלאי', "setNext('מלאי')", k === 'מלאי')}</div>
+    <div class="row" style="margin-top:6px"><label style="margin:0" for="nextDate">תאריך אחר:</label><input type="date" id="nextDate" style="max-width:200px" min="${t0}" value="${fut}" data-saved="${fut}" ${picker}></div>
+    <div class="muted" style="font-size:12px;margin-top:2px">הבחירה נשמרת מיד</div>
+    ${time}
+  </div>`;
+}
+/* בחירה מהלוח/מהשעון נשמרת מיד. הקלדה במקלדת, ואייפון (ששולח change תוך כדי גלילה) – ביציאה מהשדה או ב-Enter */
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+function nextKey(inp, e) { if (e.key === 'Enter') nextCommit(inp); else inp.dataset.typed = '1'; }
+function nextChange(inp) { if (!inp.dataset.typed && !IS_IOS) nextCommit(inp); }
+function nextBlur(inp) { setTimeout(() => { if (inp.isConnected && document.activeElement !== inp) nextCommit(inp); }, 300); } // השהיה: שלחיצה על כפתור אחר לא תלך לאיבוד
+function nextCommit(inp) {
+  if (!inp.isConnected || !S.current || !inp.value || inp.value === inp.dataset.saved) return;
+  if (inp.id === 'nextHour') return nextTime(inp.value);
+  if (inp.value < iso(today0())) { inp.value = inp.dataset.saved; return toast('התאריך כבר עבר', true); }
+  setNext(inp.value);
+}
+function nextTime(hm) {
+  const r = S.current; if (!r) return;
+  const cb = cbOf(r), d = document.getElementById('nextDate');
+  const day = (d && d.value !== d.dataset.saved && d.value) || (cb ? iso(new Date(cb.t)) : toIso(v(r, 'K')));
+  if (!day) return toast('בחר קודם יום', true);
+  const t = atTime(day, hm);
+  if (!t || t < Date.now() - 60000) return toast('השעה הזו כבר עברה', true);
+  setCall(t);
 }
 function setCall(t) {
   const r = S.current; if (!r) return;
@@ -1172,14 +1212,6 @@ function setCall(t) {
   openLead(S.current.row, true);
 }
 function callIn(min) { setCall(Math.ceil((Date.now() + min * 60000) / 300000) * 300000); } // מעוגל ל-5 דקות
-function callTomorrow10() { const d = addDays(today0(), 1); d.setHours(10, 0, 0, 0); setCall(d.getTime()); }
-function callPick() {
-  const val = (document.getElementById('cbAt') || {}).value;
-  if (!val) return toast('בחר תאריך ושעה', true);
-  const t = new Date(val).getTime();
-  if (!t || t < Date.now() - 60000) return toast('המועד כבר עבר', true);
-  setCall(t);
-}
 function callResult(answered) {
   const r = S.current; if (!r) return;
   const ta = document.getElementById('note'), text = ta ? ta.value.trim() : '';
@@ -1252,7 +1284,6 @@ setInterval(() => {
 /* ---------- כרטיס ליד ---------- */
 function rowByNum(n) { return S.rows.find(r => r.row === n); }
 function openLead(n, keepScroll) {
-  S.pendNext = '';
   const r = rowByNum(n);
   if (!r) { closeLead(true); return; }
   if (window.PWA && !keepScroll) {
@@ -1274,11 +1305,7 @@ function missingNext() {
   return r && S.touchedId && S.touchedId === (S.currentId || S.current.row) && r.follow && r.active && (r.due === 'none' || r.due === 'other');
 }
 function closeLead(fromHistory) {
-  const pend = S.current && unsavedNext();
-  if (pend) {
-    if (confirm('תאריך החזרה שבחרת (' + dispDate(pend) + ') עוד לא נשמר.\n\nאישור = לשמור אותו\nביטול = לצאת בלי לשמור')) setNext(pend);
-    else { const inp = document.getElementById('nextDate'); if (inp) inp.value = inp.dataset.saved; }
-  }
+  if (S.current) ['nextDate', 'nextHour'].forEach(id => { const el = document.getElementById(id); if (el) nextCommit(el); }); // הוקלד ועוד לא נשמר
   if (missingNext()) {
     if (confirm('לליד הזה אין תאריך חזרה או מלאי.\n\nאישור = לקבוע עכשיו\nביטול = לצאת בלי תאריך')) {
       if (window.PWA && fromHistory) history.pushState({ view: S.view, lead: S.currentId || S.current.row }, '');
@@ -1300,9 +1327,6 @@ function leadPanel(r) {
   const phone = v(r, 'E'), phone2 = v(r, 'F'), email = v(r, 'D'), me = S.data.me;
   const H = v(r, 'H'), C = v(r, 'C');
   const rel = related(r);
-  // "ראשון הקרוב" (אפרים, 19.11.26): הלקוח אומר "דבר איתי שבוע הבא". ביום ראשון עצמו – ראשון של השבוע הבא
-  const toSun = (7 - today0().getDay()) % 7 || 7;
-  const quick = [['היום', 0], ['מחר', 1], ['3 ימים', 3], ['ראשון הקרוב', toSun], ['שבוע', 7], ['שבועיים', 14], ['חודש', 30]];
   return `<div class="top"><button class="btn ghost" onclick="closeLead()">&#x2192; חזרה</button><h2>${esc(v(r, 'A') || '(ללא שם)')}</h2></div>
   ${crmHead(r)}
   ${r.never ? `<div class="card" style="background:#F3EDFF;border-color:#B79CF0;color:#4A1FA0"><b>&#x1F44B; עוד אף אחד לא יצר קשר עם הליד הזה.</b> זה הזמן להתקשר. אחרי השיחה רושמים הערה, והסימון יורד.</div>` : ''}
@@ -1330,16 +1354,7 @@ function leadPanel(r) {
 
   ${recCard(r)}
 
-  <div class="card" id="nextCard">
-    ${r.follow ? callbackBox(r) : ''}
-    <label>תאריך חזרה${v(r, 'K') ? ' (כרגע: ' + esc(v(r, 'K')) + ')' : ''}</label>
-    <div id="nextUnsaved" style="display:none;color:#c00;font-weight:bold;margin-bottom:4px">&#x26A0; התאריך שבחרת עוד לא נשמר – לחץ "✓ אישור"</div>
-    <div class="row">${quick.map(([t, d]) => `<button class="btn light" onclick="setNext('${iso(addDays(today0(), d))}')">${t}</button>`).join('')}
-      <button class="btn light" onclick="setNext('מלאי')">מלאי</button></div>
-    <div class="muted" style="font-size:12px;margin-top:2px">לחיצה על כפתור שומרת מיד</div>
-    <div class="row" style="margin-top:6px"><label style="margin:0">מועד אחר:</label><input type="date" id="nextDate" style="max-width:200px" value="${futureIso(v(r, 'K'))}" data-saved="${futureIso(v(r, 'K'))}" oninput="S.pendNext='';showDay(this.value);nextDirty(this)" onchange="S.pendNext='';showDay(this.value);nextDirty(this)"><span id="nextDay" class="muted" style="min-width:60px">${dayName(futureIso(v(r, 'K')))}</span><button class="btn" onclick="const d=document.getElementById('nextDate').value || S.pendNext; if (!d) return toast('בחר תאריך', true); setNext(d)">&#x2713; אישור</button>
-      ${v(r, 'K') ? `<button class="btn ghost" onclick="setNext('')">נקה</button>` : ''}</div>
-  </div>
+  ${nextCard(r)}
 
   ${r.isService ? serviceStatusCard(r) : `<div class="card">
     <label>מצב</label>
@@ -1630,28 +1645,6 @@ async function saveNotes() {
 }
 function dayName(isoVal) { if (!isoVal) return ''; const [y, m, d] = isoVal.split('-').map(Number); return DAY_NAMES[new Date(y, m - 1, d).getDay()]; }
 const DAY_NAMES = ['יום ראשון', 'יום שני', 'יום שלישי', 'יום רביעי', 'יום חמישי', 'יום שישי', 'שבת'];
-function showDay(isoVal) {
-  const el = document.getElementById('nextDay'); if (!el) return;
-  if (!isoVal) { el.textContent = ''; el.style.color = ''; return; }
-  const [y, m, d] = isoVal.split('-').map(Number), wd = new Date(y, m - 1, d).getDay();
-  el.textContent = DAY_NAMES[wd];
-  el.style.color = (wd === 5 || wd === 6) ? '#c62828' : '';
-  el.style.fontWeight = (wd === 5 || wd === 6) ? '700' : '';
-}
-/** תאריך חזרה (02.12.26): בשדה "מועד אחר" מוצג רק תאריך עתידי (כדי שהלוח ייפתח על החודש הנוכחי),
- *  ותאריך שנבחר ולא אושר מסומן באדום, ובסגירת הכרטיס שואלים אם לשמור. */
-function futureIso(disp) { const x = toIso(disp); return x && x >= iso(today0()) ? x : ''; }
-function nextDirty(inp) { const w = document.getElementById('nextUnsaved'); if (w) w.style.display = inp.value && inp.value !== inp.dataset.saved ? '' : 'none'; }
-function unsavedNext() { const inp = document.getElementById('nextDate'); return inp && inp.value && inp.value !== inp.dataset.saved ? inp.value : ''; }
-function pickNext(isoVal) {
-  const inp = document.getElementById('nextDate'); if (!inp) return;
-  if (isoVal === 'מלאי') {
-    S.pendNext = 'מלאי'; inp.value = '';
-    const el = document.getElementById('nextDay');
-    if (el) { el.textContent = 'מלאי'; el.style.color = '#003DB8'; el.style.fontWeight = '700'; }
-  } else { S.pendNext = ''; inp.value = isoVal; showDay(isoVal); }
-  inp.style.outline = '2px solid #14CCAB'; setTimeout(() => { inp.style.outline = ''; }, 900);
-}
 async function setNext(value) {
   if (value === undefined) return;
   bgWrite('setNext', { ...ref(), value }, value ? 'תאריך החזרה נקבע' : 'תאריך החזרה נוקה', { K: dispDate(value) }, { cb: null }); // תאריך חדש מחליף חזרה עם שעה
