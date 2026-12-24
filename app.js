@@ -1448,6 +1448,50 @@ async function sendChunk(uid, off, data) {
     }
   }
 }
+/** העלאה ישירה לשרת התמלול (24.12.26) – הקובץ לא עובר דרך השרת של האפליקציה, ולכן מהיר בהרבה */
+function putDirect(url, f) {
+  return new Promise((ok, fail) => {
+    const x = new XMLHttpRequest();
+    let last = Date.now();
+    const watch = setInterval(() => { if (Date.now() - last > 60000) x.abort(); }, 5000); // דקה בלי התקדמות = תקוע
+    const end = fn => () => { clearInterval(watch); fn(); };
+    x.open('POST', url);
+    x.setRequestHeader('X-Goog-Upload-Command', 'upload, finalize');
+    x.setRequestHeader('X-Goog-Upload-Offset', '0');
+    x.upload.onprogress = e => {
+      last = Date.now();
+      const pct = e.loaded / f.size * 100;
+      recProg('מעלה… ' + Math.min(99, Math.round(pct)) + '% (רק בזמן ההעלאה צריך להישאר במסך)', Math.min(100, pct));
+    };
+    x.onload = end(() => x.status < 300 ? ok() : fail(new Error('ההעלאה נכשלה (' + x.status + ')')));
+    x.onerror = x.onabort = end(() => fail(new Error('בעיית קליטה בהעלאה')));
+    x.send(f);
+  });
+}
+/** מחזיר uid כשהקובץ הועלה ישירות ונמצא בתור, או '' – ואז עולים בדרך הקודמת (בחלקים) */
+async function sendDirect(args, f) {
+  if (!window.PWA || !window.XMLHttpRequest) return '';
+  for (let i = 1; i <= 2; i++) {
+    let uid = '';
+    try {
+      const st = await call('recStart', { ...args, direct: 1, origin: location.origin });
+      uid = st.uid;
+      if (!st.url) { call('recCancel', { uid }).catch(() => { }); return ''; }
+      let err = null;
+      try { await putDirect(st.url, f); } catch (e) { err = e; }
+      // גם אחרי ניתוק בודקים בשרת: ייתכן שהקובץ הגיע ורק התשובה אבדה
+      for (let j = 1; ; j++) {
+        try { await call('recDone', { uid }); return uid; }
+        catch (e) { if (err || e.server || j >= 4) throw err || e; await sleep(2000 * j); }
+      }
+    } catch (e) {
+      if (uid) call('recCancel', { uid }).catch(() => { });
+      if (e.server && !/ההעלאה|נמצאת|Gemini/.test(e.message || '')) throw e; // הקובץ עצמו לא מתאים – אין טעם לנסות שוב
+      recProg('בעיית קליטה, מנסה שוב…', -1);
+    }
+  }
+  return '';
+}
 async function uploadRec(input) {
   const f = input.files && input.files[0]; input.value = '';
   if (!f || S.recBusy) return;
@@ -1468,21 +1512,28 @@ async function recSend(f, r, base, recDur) {
   let uid = '';
   try {
     recProg('מתחיל העלאה… (רק בזמן ההעלאה צריך להישאר במסך)', 0);
-    const st = await call('recStart', { ...base, size: f.size, ext, dur });
-    uid = st.uid;
-    for (let off = 0; off < f.size; off += st.chunk) {
-      const data = await blobB64(f.slice(off, off + st.chunk));
-      await sendChunk(uid, off, data);
-      const pct = Math.min(100, (off + st.chunk) / f.size * 100);
-      recProg('מעלה… ' + Math.round(pct) + '% (רק בזמן ההעלאה צריך להישאר במסך)', pct);
+    const args = { ...base, size: f.size, ext, dur };
+    let work = null;
+    const direct = await sendDirect(args, f);
+    if (direct) work = call('recWork', { uid: direct }).catch(() => { }); // התמלול מתחיל מיד. השרת ממשיך גם אם סוגרים
+    else {
+      const st = await call('recStart', args);
+      uid = st.uid;
+      for (let off = 0; off < f.size; off += st.chunk) {
+        const data = await blobB64(f.slice(off, off + st.chunk));
+        await sendChunk(uid, off, data);
+        const pct = Math.min(100, (off + st.chunk) / f.size * 100);
+        recProg('מעלה… ' + Math.round(pct) + '% (רק בזמן ההעלאה צריך להישאר במסך)', pct);
+      }
+      uid = '';
     }
     if (!S.data.recStatus) S.data.recStatus = {};
     S.data.recStatus[id] = { pending: true };
     if (S.current && v(S.current, 'AO') === id) S.touchedId = id;
     saveCache();
-    recProg('&#x2705; ההקלטה הועלתה. התמלול והסיכום נעשים עכשיו ברקע ויופיעו בכרטיס לבד, בדרך כלל תוך כמה דקות. אפשר לסגור את האפליקציה.', -1);
-    toast('ההקלטה הועלתה. הסיכום ייכנס לכרטיס תוך כמה דקות');
-    pollRec(id, base);
+    recProg('&#x2705; ההקלטה הועלתה. התמלול והסיכום נעשים עכשיו ברקע ויופיעו בכרטיס לבד, בדרך כלל תוך דקה. אפשר לסגור את האפליקציה.', -1);
+    toast('ההקלטה הועלתה. הסיכום ייכנס לכרטיס בדרך כלל תוך דקה');
+    pollRec(id, base, work);
   } catch (e) {
     const msg = e.message || String(e);
     recProg('&#x26A0; ' + esc(heErr(msg)), -1);
@@ -1562,13 +1613,13 @@ async function micDone(m) {
   const f = new File([blob], 'הקלטה באפליקציה ' + p(d.getDate()) + '.' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + p(d.getMinutes()) + '.' + ext, { type: mime });
   await recSend(f, m.r, m.base, Math.max(1, Math.round(m.sec)));
 }
-/** בודק כל 20 שניות אם העיבוד ברקע הסתיים (כל עוד הכרטיס של הליד פתוח) */
-async function pollRec(id, base) {
+/** first = התמלול שרץ עכשיו: בודקים ברגע שהוא נגמר. אחרת בודק כל 20 שניות אם העיבוד ברקע הסתיים (כל עוד הכרטיס של הליד פתוח) */
+async function pollRec(id, base, first) {
   if (S.recPoll === id) return;
   S.recPoll = id;
   try {
     for (let i = 0; i < 60; i++) {
-      await sleep(20000);
+      await (first && !i ? Promise.race([first, sleep(90000)]) : sleep(first && i < 6 ? 8000 : 20000));
       if (!S.current || v(S.current, 'AO') !== id) return;
       let s; try { s = await call('recStatus', { ...base, id }); } catch (e) { continue; }
       if (s.pending && s.pending.length) {
