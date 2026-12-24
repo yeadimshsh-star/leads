@@ -782,16 +782,26 @@ async function loadDayRep() {
   const R = S.dayRep;
   try { const r = await call('dayReport', { date: R.date }); if (S.dayRep !== R) return; R.html = r.html; }
   catch (e) { R.err = heErr(e.message || String(e)); }
-  R.loading = false; if (S.view === 'dayrep') render();
+  R.loading = false;
+  const el = document.getElementById('drCard');
+  if (S.view === 'dayrep') { if (el) { el.innerHTML = dayRepBody(); document.getElementById('drPdf').disabled = false; } else render(); } // בלי לצייר מחדש: אולי כותבים הערה
 }
+function dayRepBody() { const R = S.dayRep; return R.loading ? '<div class="muted" style="text-align:center;padding:30px">טוען את הדוח…</div>' : R.err ? `<div style="color:var(--danger)">${esc(R.err)}</div>` : R.html; }
+/** דוח שמחכה לאישור של נריה (24.12.26). מחזיר תאריך או '' */
+function repPend() { const r = S.hours && S.hours.canClock && S.hours.rep; return r && r.pend && r.pend >= iso(addDays(today0(), -1)) ? r.pend : ''; }
 function viewDayRep() {
-  const R = S.dayRep || {};
+  const R = S.dayRep || {}, ask = repPend() && repPend() === R.date;
   return `<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:nowrap">
       <button class="btn ghost" onclick="go('today')">&#x2192; חזרה</button>
       <input type="date" value="${esc(R.date)}" max="${isoToday()}" onchange="openDayRep(this.value)" style="max-width:170px;min-width:0;flex:1">
-      <button class="btn teal" onclick="dlDayRep()" ${R.loading ? 'disabled' : ''}>&#x2B07; הורדת PDF</button></div>
-    <div class="card">${R.loading ? '<div class="muted" style="text-align:center;padding:30px">טוען את הדוח…</div>' : R.err ? `<div style="color:var(--danger)">${esc(R.err)}</div>` : R.html}</div>
-    <div class="muted" style="margin:6px 2px">הדוח נשלח במייל לנריה, עם עותק לאפרים ולשריה, אוטומטית כשנריה לוחץ "יציאה" בשעון הנוכחות (ואם שכח – ב-19:00).</div>`;
+      <button class="btn teal" id="drPdf" onclick="dlDayRep()" ${R.loading ? 'disabled' : ''}>&#x2B07; הורדת PDF</button></div>
+    ${ask ? `<div class="card" style="border-color:var(--teal)"><b style="font-size:18px">הדוח מוכן. לשלוח?</b>
+      <div class="muted" style="margin:4px 0 10px">יישלח אליך, לאפרים ולשריה. אפשר להוסיף הערות למטה לפני השליחה.</div>
+      <button class="btn" style="width:100%" onclick="repApprove()">אישור ושליחה</button>
+      <button class="btn light" style="width:100%;margin-top:8px" onclick="go('today')">לא עכשיו</button></div>` : ''}
+    <div class="card" id="drCard">${dayRepBody()}</div>
+    ${ask && S.dn && S.dn.date === R.date ? dnCard() : ''}
+    <div class="muted" style="margin:6px 2px">הדוח נשלח במייל לנריה, עם עותק לאפרים ולשריה, אחרי שנריה מאשר אותו בסוף היום. אם לא אישר, הוא נשלח לבד ב-19:00.</div>`;
 }
 async function dlDayRep() {
   const R = S.dayRep; busy(true, 'מכין PDF…');
@@ -813,15 +823,21 @@ async function loadHours() {
 function openShift() { return S.hours && S.hours.rows.filter(x => x.in && !x.out).pop(); }
 function clockCard() {
   if (!S.hours || !S.hours.canClock) return '';
-  const o = openShift();
-  if (!o) return `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-    <div><b>שעון נוכחות</b><div class="muted">לא במשמרת</div></div>
-    <button class="btn" onclick="clockDo('in')">כניסה</button></div>${dnCard()}`;
+  const o = openShift(), rep = S.hours.rep || {}, pend = repPend();
+  const box = (title, sub, btns, on) => `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap${on ? ';border-color:var(--teal)' : ''}">
+    <div><b>${title}</b><div class="muted">${sub}</div></div><div class="row" style="margin:0;gap:8px;flex-wrap:nowrap">${btns}</div></div>`;
+  const wait = pend ? `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-color:var(--amber)">
+    <div><b>הדוח היומי מחכה לאישור שלך</b><div class="muted">${pend === isoToday() ? 'עוד לא נשלח' : 'של אתמול, עוד לא נשלח'}</div></div>
+    <button class="btn" onclick="openDayRep('${pend}')">צפייה ואישור</button></div>` : '';
+  const hhmm = n => Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+  const done = d => Math.round(S.hours.rows.filter(x => x.date === d && x.out).reduce((n, x) => n + x.hours, 0) * 60);
+  if (!o && rep.brk) return box('בהפסקה מ־' + esc(rep.brk), '⏱ ' + hhmm(done(isoToday())) + ' שעות עד עכשיו',
+    '<button class="btn" onclick="clockDo(\'in\')">חזרה מהפסקה</button><button class="btn light" onclick="clockOut()">סיום היום</button>') + dnCard();
+  if (!o) return wait + box('שעון נוכחות', 'לא במשמרת', '<button class="btn" onclick="clockDo(\'in\')">כניסה</button>') + dnCard();
   const [h, m] = o.in.split(':').map(Number), st = new Date(o.date + 'T00:00'); st.setHours(h, m);
-  const mins = Math.max(0, Math.round((Date.now() - st) / 60000));
-  return `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-color:var(--teal)">
-    <div><b>במשמרת מ־${esc(o.in)}</b><div class="muted">⏱ ${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, '0')} שעות</div></div>
-    <button class="btn" onclick="exitDlg()">יציאה</button></div>${dnCard()}`;
+  const mins = Math.max(0, Math.round((Date.now() - st) / 60000)), before = done(o.date);
+  return wait + box('במשמרת מ־' + esc(o.in), '⏱ ' + hhmm(mins + before) + ' שעות' + (before ? ' היום' : ''),
+    '<button class="btn light" onclick="clockDo(\'break\')">הפסקה</button><button class="btn" onclick="clockOut()">יציאה</button>', true) + dnCard();
 }
 /* הערות כתובות לדוח היומי (22.12.26) – השרת: dayNote_ ב-DayReport.js. נשמר לבד; טיוטה שלא נשמרה נשארת בטלפון ונשלחת בפתיחה הבאה */
 const DN_KEY = 'yaadim-daynote';
@@ -840,8 +856,9 @@ function dnState() {
   const N = S.dn;
   if (N.err) return '<span style="color:var(--danger)">עוד לא נשמר – אנסה שוב</span>';
   if (N.p || N.text !== N.saved) return 'שומר…';
-  if (!openShift() && S.hours.rows.some(x => x.date === N.date && x.out)) return 'הדוח כבר נשלח. הערה חדשה תופיע בדוח באפליקציה, בלי מייל נוסף';
-  return N.saved ? '&#x2713; נשמר' : 'נשמר לבד, ונכנס לדוח שנשלח ביציאה';
+  const rp = S.hours.rep || {};
+  if (!openShift() && !rp.brk && rp.pend !== N.date && S.hours.rows.some(x => x.date === N.date && x.out)) return 'הדוח כבר נשלח. הערה חדשה תופיע בדוח באפליקציה, בלי מייל נוסף';
+  return N.saved ? '&#x2713; נשמר' : 'נשמר לבד, ונכנס לדוח של היום';
 }
 function dnPaint() { const el = document.getElementById('dnState'); if (el && S.dn) el.innerHTML = dnState(); }
 function dnCard() {
@@ -876,40 +893,33 @@ async function dnSave() {
   if (!N.err && N.text.trim() !== N.saved) { clearTimeout(N.t); N.t = setTimeout(dnSave, 1200); }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') dnSave(); });
-/** חלון היציאה: ההערות שכבר נכתבו + שני כפתורים */
-function exitDlg() {
-  const old = document.getElementById('exitDlg'); if (old) old.remove();
-  const box = document.createElement('div'); box.id = 'exitDlg';
-  box.style.cssText = 'position:fixed;inset:0;z-index:45;background:var(--shade);display:flex;align-items:center;justify-content:center;padding:16px';
-  box.innerHTML = `<div class="card" style="max-width:420px;width:100%;margin:0">
-    <b style="font-size:18px">לסיים את המשמרת?</b><div class="muted" style="margin:4px 0 8px">הדוח היומי יישלח עכשיו. יש משהו להוסיף לו?</div>
-    <textarea id="exText" data-old="1" rows="5" maxlength="1500" placeholder="הערות לדוח היומי">${esc(S.dn ? S.dn.text : '')}</textarea>
-    <button class="btn" style="width:100%;margin-top:10px" onclick="exitGo(true)">שמירה ויציאה</button>
-    <button class="btn light" style="width:100%;margin-top:8px" onclick="exitGo(false)">יציאה בלי הערות</button>
-    <button class="btn ghost" style="width:100%;margin-top:8px" onclick="exitClose()">ביטול – להישאר במשמרת</button></div>`;
-  document.body.appendChild(box);
+function clockApply(r) {
+  if (r.rows) S.hours.rows = r.rows;
+  if (r.rep) S.hours.rep = r.rep;
 }
-function exitClose() { // מה שנכתב בחלון לא הולך לאיבוד
-  const el = document.getElementById('exText');
-  if (el && S.dn && el.value !== S.dn.text) { dnInput(el.value); dnSave(); }
-  document.getElementById('exitDlg').remove(); render();
-}
-async function exitGo(withNote) {
-  const text = document.getElementById('exText').value.trim(), N = S.dn;
-  if (!withNote && text && !confirm('ההערות שכתבת יימחקו ולא ייכנסו לדוח. להמשיך?')) return;
+/** יציאה: רושמת שעה ופותחת את הדוח לאישור. שום דבר לא נשלח כאן */
+async function clockOut() {
   busy(true);
   try {
+    if (S.dn) await dnSave();
+    const r = await call('clock', { type: 'out', hold: 1 }); clockApply(r);
+    toast('יציאה נרשמה'); openDayRep(r.rep.pend);
+  } catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
+}
+async function repApprove() {
+  const date = repPend(), N = S.dn && S.dn.date === date ? S.dn : null;
+  busy(true, 'שולח…');
+  try {
     if (N) { clearTimeout(N.t); if (N.p) await N.p; clearTimeout(N.t); }
-    const r = await call('clock', { type: 'out', dayNote: withNote ? text : '', noteBase: N ? N.saved : '' });
-    S.hours.rows = r.rows;
-    if (N) { N.text = N.saved = r.dayNote; N.err = false; store(DN_KEY, { date: N.date, text: N.text, saved: N.saved }); }
-    document.getElementById('exitDlg').remove();
-    toast('יציאה נרשמה, הדוח נשלח'); render();
+    const r = await call('dayReportApprove', { date, note: N ? N.text : '', base: N ? N.saved : '' }); clockApply(r);
+    if (N && !r.already) { N.text = N.saved = r.dayNote; N.err = false; store(DN_KEY, { date: N.date, text: N.text, saved: N.saved }); }
+    toast(r.already ? 'הדוח כבר נשלח' : 'אושר, הדוח נשלח'); go('today');
   } catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
 }
 async function clockDo(type) {
+  const back = type === 'in' && S.hours.rep && S.hours.rep.brk;
   busy(true);
-  try { const r = await call('clock', { type }); S.hours.rows = r.rows; toast(type === 'in' ? 'כניסה נרשמה' : 'יציאה נרשמה'); render(); if (type === 'in') loadHours(); }
+  try { clockApply(await call('clock', { type })); toast(type === 'break' ? 'יצאת להפסקה' : back ? 'חזרת מהפסקה' : 'כניסה נרשמה'); render(); if (type === 'in') loadHours(); }
   catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
 }
 setInterval(() => { if (S.view === 'today' && openShift() && !isTyping()) render(); }, 60000);
