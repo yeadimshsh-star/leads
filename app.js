@@ -312,9 +312,14 @@ function buildRows() {
     r.never = r.isLead && r.active && neverContacted(values[8]); // אף אחד עוד לא דיבר איתו
     // ברשימת "עוד לא דיברו איתם" – רק אם אין תאריך חזרה (תאריך עתידי / היום / באיחור / מלאי – מופיע במקום שלו)
     r.fresh = r.never && (r.due === 'none' || r.due === 'other');
+    // נרשמי וובינר (24.12.26): קבוצה נפרדת, לפי הזמן הפנוי. webReg = נפתח מההרשמה ועוד לא דיברו איתו ולא קבעו לו חזרה
+    r.webTag = r.isLead && r.active ? webTagOf(values[8]) : '';
+    r.webOnly = !!r.webTag && v(r, 'AE') === 'וובינר' && webUntouched(values[8]); // לא נספר בסטטיסטיקות
+    r.webReg = r.fresh && r.webOnly;
+    if (r.webReg) r.fresh = false;
     // CRM (14.12.26): הקשר האחרון לפי ההערות (ואם אין – J); ליד פעיל בלי קשר 7 ימים ומעלה = "לא דיברו שבוע"
     r.lastTouch = lastTouch(values[8], values[9]);
-    r.stale = r.isLead && r.active && !!r.lastTouch && t - r.lastTouch >= STALE_DAYS * 86400000;
+    r.stale = r.isLead && r.active && !!r.lastTouch && t - r.lastTouch >= STALE_DAYS * 86400000 && !r.webOnly;
     // נריה רואה מהרכישות רק פגישות (לא לקוחות ליווי/צמיחה) – בתצוגה בלבד; השכר והדשבורד מחושבים מכל השורות
     r.hidden = S.data.me === 'נריה' && !r.follow && v(r, 'G') !== 'רכש פגישה';
     r.fp = fpOf(values);
@@ -338,6 +343,16 @@ function neverContacted(notes) {
     return /^\[[^\]]*\]$/.test(text); // שורת מערכת בלבד, למשל העברה בין מטפלים
   });
 }
+/** "נרשם לוובינר <שם>" מההערות → שם הוובינר, אחרת '' */
+function webTagOf(notes) { const m = String(notes || '').match(/וובינר: נרשם לוובינר ([^\n,]+)/); return m ? m[1].trim() : ''; }
+/** אף אחד לא דיבר איתו: רק שורות ייבוא או "לא ענה" – זהה ל-webRegUntouched_ בשרת */
+function webUntouched(notes) {
+  return String(notes || '').split('\n').map(x => x.trim()).filter(Boolean).every(l => {
+    const m = l.match(/^\d{1,2}[./]\d{1,2}[./]\d{2,4}\s+([^:]{1,30}):\s*(.*)$/);
+    return !!m && (m[1].trim() === 'וובינר' || /^\[לא ענה[^\]]*\]$/.test(m[2].trim()));
+  });
+}
+const webBadge = r => r.webTag ? `<span class="badge purple">&#x1F3A5; נרשם ל${esc(r.webTag)}</span>${v(r, 'I').includes('היה ליד בעבר') ? '<span class="badge orange">&#x21A9; היה ליד בעבר</span>' : ''}` : '';
 const byDue = (a, b) => (a.kTime ?? 9e15) - (b.kTime ?? 9e15);
 
 /* ---------- ניווט (כולל כפתור "חזרה" של המכשיר באפליקציה המותקנת) ---------- */
@@ -441,12 +456,12 @@ function statusBadge(r) {
 }
 function leadItem(r) {
   const phone = v(r, 'E');
-  const cls = isDueNow(r) ? 'now' : r.fresh ? 'fresh' : r.active && (r.due === 'overdue' || r.due === 'today') ? r.due : '';
+  const cls = isDueNow(r) ? 'now' : r.fresh || r.webReg ? 'fresh' : r.active && (r.due === 'overdue' || r.due === 'today') ? r.due : '';
   return `<div class="card lead ${cls}" data-id="${esc(v(r, 'AO'))}" onclick="openLead(${r.row})">
     <div class="main">
       <div class="name">${esc(v(r, 'A') || '(ללא שם)')}</div>
       <div class="sub">${esc(v(r, 'G'))} · ${esc(v(r, 'C'))}</div>
-      <div>${r.isService ? '<span class="badge orange">&#x1F6CE; פניית שירות</span>' : ''}${r.isLead && r.active && String(v(r, 'I')).includes('[נשלח קישור לקביעת פגישה') ? '<span class="badge orange">&#x1F4C5; נשלח קישור – הלקוח עוד לא קבע</span>' : ''}${freshBadge(r)}${statusBadge(r)}${dueBadge(r)}${cbBadge(r)}${r.active ? tempBadge(r) : ''}${staleBadge(r)}</div>
+      <div>${r.isService ? '<span class="badge orange">&#x1F6CE; פניית שירות</span>' : ''}${r.isLead && r.active && String(v(r, 'I')).includes('[נשלח קישור לקביעת פגישה') ? '<span class="badge orange">&#x1F4C5; נשלח קישור – הלקוח עוד לא קבע</span>' : ''}${freshBadge(r)}${webBadge(r)}${statusBadge(r)}${r.webReg ? '' : dueBadge(r)}${cbBadge(r)}${r.active ? tempBadge(r) : ''}${staleBadge(r)}</div>
     </div>
     <div class="acts" onclick="event.stopPropagation()">
       ${phone ? `<a class="icon ph" href="tel:${esc(phone)}" onclick="return dial(this)" title="חיוג">${ICON.phone}</a>
@@ -496,7 +511,8 @@ function viewToday() {
   const mine = mineAll.filter(r => !nowSet.has(r.row));
   // לידים שעוד לא דיברו איתם – למעלה, ובנפרד (לא מופיעים שוב בשאר הקבוצות)
   const fresh = manualSort(mine.filter(r => r.fresh));
-  const rest = mine.filter(r => !r.fresh);
+  const web = manualSort(mine.filter(r => r.webReg)); // נרשמי הוובינר – בקבוצה משלהם
+  const rest = mine.filter(r => !r.fresh && !r.webReg);
   const over = manualSort(rest.filter(r => r.due === 'overdue'));
   const tod = manualSort(rest.filter(r => r.due === 'today'));
   const none = manualSort(rest.filter(r => r.due === 'none' || r.due === 'other'));
@@ -508,7 +524,8 @@ function viewToday() {
       <div class="stat orange" onclick="jumpTo('sec-today')"><b>${tod.length}</b><span>להיום</span></div>
       <div class="stat red" onclick="jumpTo('sec-over')"><b>${over.length}</b><span>באיחור</span></div>
       ${fresh.length ? `<div class="stat purple" onclick="jumpTo('sec-fresh')"><b>${fresh.length}</b><span>עוד לא דיברו</span></div>` : ''}
-      <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='';S.f.q='';go('all')"><b>${mineAll.length}</b><span>לידים פתוחים שלי</span></div>
+      ${web.length ? `<div class="stat purple" onclick="jumpTo('sec-web')"><b>${web.length}</b><span>נרשמו לוובינר</span></div>` : ''}
+      <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='';S.f.q='';go('all')"><b>${mineAll.filter(r => !r.webOnly).length}</b><span>לידים פתוחים שלי</span></div>
       <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='stock';S.f.q='';go('all')"><b>${stock}</b><span>מלאי</span></div>
     </div>
     ${meetBanner()}
@@ -518,6 +535,7 @@ function viewToday() {
     <h3 id="sec-today">להיום (${tod.length})</h3>${sortList(tod)}
     <h3 id="sec-over">באיחור (${over.length})</h3>${sortList(over)}
     ${fresh.length ? `<h3 id="sec-fresh">&#x1F44B; עוד לא דיברו איתם (${fresh.length})</h3>${sortList(fresh)}` : ''}
+    ${web.length ? `<h3 id="sec-web">&#x1F3A5; נרשמו לוובינר – בזמן הפנוי (${web.length})</h3><div class="muted" style="margin:-4px 2px 6px">לפני הוובינר, בלי לחץ. מי שלא דיברת איתו יימחק לבד אחרי הוובינר.</div>${sortList(web)}` : ''}
     <h3>ללא תאריך חזרה (${none.length})</h3>${sortList(none)}
     <h3>בשבוע הקרוב (${week.length})</h3>${sortList(week)}`;
 }
@@ -544,6 +562,7 @@ function filtered() {
     if (f.due === 'none' && r.due !== 'none') return false;
     if (f.due === 'stock' && r.due !== 'stock') return false;
     if (f.due === 'fresh' && !r.fresh) return false;
+    if (f.due === 'web' && !r.webTag) return false;
     if (f.due === 'stale' && !r.stale) return false;
     if (f.temp && (!r.isLead || tempOf(r) !== f.temp)) return false; // חם / פושר / קר (14.12.26)
     return true;
@@ -573,7 +592,7 @@ function viewAll() {
     <div class="filters">
       <select onchange="setF('stage',this.value)">${opt('', 'כל השלבים', f.stage)}${opt('leads', 'לידים ופניות שירות', f.stage)}${opt('buys', 'רכישות בלבד', f.stage)}${(L.G || []).map(g => opt(g, g, f.stage)).join('')}</select>
       <select onchange="setF('status',this.value)">${opt('', 'כל המצבים', f.status)}${statuses.map(s => opt(s, s, f.status)).join('')}</select>
-      <select onchange="setF('due',this.value)">${opt('', 'כל תאריכי החזרה', f.due)}${opt('late', 'באיחור', f.due)}${opt('today', 'היום', f.due)}${opt('week', 'בשבוע הקרוב', f.due)}${opt('none', 'ללא תאריך', f.due)}${opt('stock', 'מלאי', f.due)}${opt('fresh', 'עוד לא דיברו איתם', f.due)}${opt('stale', 'לא דיברו שבוע', f.due)}</select>
+      <select onchange="setF('due',this.value)">${opt('', 'כל תאריכי החזרה', f.due)}${opt('late', 'באיחור', f.due)}${opt('today', 'היום', f.due)}${opt('week', 'בשבוע הקרוב', f.due)}${opt('none', 'ללא תאריך', f.due)}${opt('stock', 'מלאי', f.due)}${opt('fresh', 'עוד לא דיברו איתם', f.due)}${opt('web', 'נרשמו לוובינר', f.due)}${opt('stale', 'לא דיברו שבוע', f.due)}</select>
       <input type="search" placeholder="חיפוש: שם, טלפון, מייל, הערות" value="${esc(f.q)}" oninput="S.f.q=this.value;clearTimeout(S.qt);S.qt=setTimeout(()=>{S.limit=100;document.getElementById('res').innerHTML=resList()},250)">
     </div>
     <div id="res">${resList(rows)}</div>`;
@@ -652,14 +671,14 @@ function viewDash() {
   const ctrl = last6.map(k => {
     const b = inM(buys, k);
     const acc = b.filter(r => /ליווי/.test(v(r, 'G')));
-    return [ymLabel(k), inM(S.rows.filter(r => r.isLead), k).length, b.filter(r => v(r, 'G') === 'רכש פגישה').length,
+    return [ymLabel(k), inM(S.rows.filter(r => r.isLead && !r.webOnly), k).length, b.filter(r => v(r, 'G') === 'רכש פגישה').length,
       acc.length, b.filter(r => /צמיחה/.test(v(r, 'G'))).length, acc.filter(isUpgrade).length];
   });
   const control = table(['בקרה חודשית', 'לידים שהגיעו', 'פגישות שנמכרו', 'ליוויים שנמכרו', 'מעטפת צמיחה', 'שדרוגים מפגישה לליווי'], ctrl);
 
   // 5. אחוזי המרה
   const pct = (a, b) => b ? (100 * a / b).toFixed(1) + '%' : '—';
-  const meetLeads = S.rows.filter(r => v(r, 'G') === 'ליד פגישה').length;
+  const meetLeads = S.rows.filter(r => v(r, 'G') === 'ליד פגישה' && !r.webOnly).length;
   const meetBuys = buys.filter(r => v(r, 'G') === 'רכש פגישה').length;
   const upgrades = buys.filter(r => /ליווי/.test(v(r, 'G')) && isUpgrade(r)).length;
   const conv = table(['אחוזי המרה (מתחילת הנתונים)', 'כמות', 'אחוז'], [
@@ -1076,7 +1095,7 @@ function crmPatch(res) {
   if ((res.cb || res.tp) && !(res.rows || []).length) { buildRows(); saveCache(); }
 }
 const cbOf = r => (r && r.active && S.data && S.data.crm && S.data.crm.cb && S.data.crm.cb[v(r, 'AO')]) || null;
-function tempDefault(r) { return v(r, 'AL') === 'כן' ? 'חם' : (TEMP_BY_SOURCE[v(r, 'AE')] || 'קר'); }
+function tempDefault(r) { return r.webOnly ? 'קר' : v(r, 'AL') === 'כן' ? 'חם' : (TEMP_BY_SOURCE[v(r, 'AE')] || 'קר'); }
 function tempOf(r) { return (S.data.crm && S.data.crm.tp && S.data.crm.tp[v(r, 'AO')]) || tempDefault(r); }
 function noteDate(line) {
   const m = String(line || '').trim().match(/^(\d{1,2})[./](\d{1,2})[./](\d{4}|\d{2})(?!\d)/);
@@ -1272,7 +1291,7 @@ function sourcesTable() {
   const from = today0().getTime() - 90 * 86400000;
   const jT = r => { const d = parseDate(v(r, 'J')); return d ? d.getTime() : 0; };
   const notTest = r => !v(r, 'A').startsWith('בדיקה');
-  const leads = S.rows.filter(r => r.isLead && notTest(r) && jT(r) >= from);
+  const leads = S.rows.filter(r => r.isLead && !r.webOnly && notTest(r) && jT(r) >= from);
   const buys = S.rows.filter(r => v(r, 'G') === 'רכש פגישה' && notTest(r));
   const conv = r => buys.some(b => jT(b) >= jT(r) && sameClient(b, r)) || (v(r, 'H') === 'נמכר' && v(r, 'G') === 'ליד פגישה');
   const by = {};
@@ -1339,7 +1358,7 @@ function leadPanel(r) {
   const rel = related(r);
   return `<div class="top"><button class="btn ghost" onclick="closeLead()">&#x2192; חזרה</button><h2>${esc(v(r, 'A') || '(ללא שם)')}</h2></div>
   ${crmHead(r)}
-  ${r.never ? `<div class="card" style="background:var(--app-debtors-bg);border-color:var(--chart-8-insurance)"><b>&#x1F44B; עוד אף אחד לא יצר קשר עם הליד הזה.</b> זה הזמן להתקשר. אחרי השיחה רושמים הערה, והסימון יורד.</div>` : ''}
+  ${r.webOnly ? `<div class="card" style="background:var(--app-debtors-bg);border-color:var(--chart-8-insurance)"><b>&#x1F3A5; נרשם ל${esc(r.webTag)}.</b> ${v(r, 'I').includes('היה ליד בעבר') ? 'היה ליד בעבר, וההרשמה היא הזדמנות לחזור אליו.' : 'שיחת היכרות לפני הוובינר, בזמן הפנוי.'} אחרי השיחה רושמים הערה, והליד נשאר. בלי הערה הוא יימחק אחרי הוובינר.</div>` : r.never ? `<div class="card" style="background:var(--app-debtors-bg);border-color:var(--chart-8-insurance)"><b>&#x1F44B; עוד אף אחד לא יצר קשר עם הליד הזה.</b> זה הזמן להתקשר. אחרי השיחה רושמים הערה, והסימון יורד.</div>` : ''}
   <div class="card">
     <div>${statusBadge(r)}<span class="badge">${esc(v(r, 'G'))}</span><span class="badge">מטפל: ${esc(C || '—')}</span>${dueBadge(r)}</div>
     <div class="muted" style="margin-top:6px">שורה ${r.row} · תחילה ${esc(v(r, 'J') || '—')}${v(r, 'L') ? ' · סיום ' + esc(v(r, 'L')) : ''}${v(r, 'AE') ? ' · ערוץ: ' + esc(v(r, 'AE')) : ''}</div>
