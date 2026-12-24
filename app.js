@@ -92,8 +92,22 @@ function bgWrite(action, args, okMsg, changes, extra) {
   if (okMsg) toast(okMsg);
   pump();
 }
+/** פעולה בתור שלא שייכת לשורה קיימת: ליד חדש ושעון (24.12.26) */
+function bgQueue(action, args, okMsg) {
+  const op = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  outboxSet([...outbox(), { op, action, args: { ...args, _op: op }, at: Date.now(), msg: okMsg || action, id: '', ch: null }]);
+  if (okMsg) toast(okMsg);
+  pump();
+}
+// שעון: השרת מחשב את השעה לפי כמה זמן עבר מהלחיצה, כך ששעון לא מדויק בטלפון או שליחה מאוחרת לא משנים אותה
+const sendArgs = it => it.action === 'clock' ? { ...it.args, _age: Math.max(0, Date.now() - it.at) } : it.args;
+function bgDone(it, res) {
+  if (it.action === 'clock') return clockDone(res);
+  if (it.action === 'newLead') return newLeadDone(it, res);
+  handleRes(res);
+}
 function expireOld() {
-  const list = outbox(), fresh = list.filter(x => Date.now() - x.at < OUTBOX_MAX_AGE);
+  const list = outbox(), fresh = list.filter(x => Date.now() - x.at < OUTBOX_MAX_AGE || x.action === 'newLead' || x.action === 'clock');
   if (fresh.length < list.length) {
     toast((list.length - fresh.length) + ' שינויים ישנים מלפני יותר מיומיים לא נשלחו ונמחקו. כדאי לבדוק את התאריכים.', true);
     outboxSet(fresh);
@@ -130,8 +144,8 @@ async function pump() {
       let chunk = (S.noBatch || list.length === 1) ? [list[0]] : list.slice(0, BATCH_MAX);
       let results;
       try {
-        if (chunk.length === 1) results = [{ ok: true, res: await call(chunk[0].action, chunk[0].args) }];
-        else results = (await call('batch', { ops: chunk.map(x => ({ action: x.action, args: x.args })) })).results || [];
+        if (chunk.length === 1) results = [{ ok: true, res: await call(chunk[0].action, sendArgs(chunk[0])) }];
+        else results = (await call('batch', { ops: chunk.map(x => ({ action: x.action, args: sendArgs(x) })) })).results || [];
       } catch (e) {
         if (isTransient(e)) { wait = true; break; }
         const msg = (e && e.message) || String(e);
@@ -141,7 +155,7 @@ async function pump() {
       for (let i = 0; i < chunk.length && !wait; i++) {
         const it = chunk[i], r = results[i];
         if (!r) break; // השרת עצר לפני השינוי הזה – יישלח בסיבוב הבא
-        if (r.ok) { outboxDel(it.op); S.retryN = 0; S.offToast = false; handleRes(r.res); continue; }
+        if (r.ok) { outboxDel(it.op); S.retryN = 0; S.offToast = false; bgDone(it, r.res); continue; }
         const tries = (it.tries || 0) + 1;
         if (RETRYABLE_RE.test(r.error) && tries < RETRY_MAX_TRIES) {
           outboxSet(outbox().map(x => x.op === it.op ? { ...x, tries } : x));
@@ -149,6 +163,8 @@ async function pump() {
         }
         outboxDel(it.op);
         S.bgFail = true;
+        if (it.action === 'newLead') { newLeadKeep(it, { err: heErr(String(r.error)) }); continue; }
+        if (it.action === 'clock') loadHours();
         toast('השמירה לא הצליחה (' + (it.msg || it.action) + '): ' + String(r.error).replace(/[.\s]+$/, '') + '. השינוי לא נשמר.', true);
       }
       if (wait) break;
@@ -528,16 +544,33 @@ function viewToday() {
       <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='';S.f.q='';go('all')"><b>${mineAll.filter(r => !r.webOnly).length}</b><span>לידים פתוחים שלי</span></div>
       <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='stock';S.f.q='';go('all')"><b>${stock}</b><span>מלאי</span></div>
     </div>
-    ${meetBanner()}
+    ${meetBanner()}${webAskCard()}${newLeadCards()}
     <div class="row" style="margin:0 0 10px">${DAYREP_VIEWERS.includes(S.data.me) ? `<button class="btn light" onclick="openDayRep()">&#x1F4CA; דוח יומי</button>` : ''}${S.data.canClients ? `<button class="btn light" onclick="openSvc()">&#x1F6CE; פניית שירות חדשה</button>` : ''}</div>
     <div class="muted" style="margin:-2px 2px 8px">לסידור ידני: לחיצה ארוכה על ליד וגרירה. הסדר נשמר לך בלבד.</div>
     ${nowRows.length ? `<h3 id="sec-now" class="nowh">&#x23F0; עכשיו – הבטחת לחזור (${nowRows.length})</h3><div class="nowgrp">${nowRows.map(leadItem).join('')}</div>` : ''}
     <h3 id="sec-today">להיום (${tod.length})</h3>${sortList(tod)}
     <h3 id="sec-over">באיחור (${over.length})</h3>${sortList(over)}
     ${fresh.length ? `<h3 id="sec-fresh">&#x1F44B; עוד לא דיברו איתם (${fresh.length})</h3>${sortList(fresh)}` : ''}
-    ${web.length ? `<h3 id="sec-web">&#x1F3A5; נרשמו לוובינר – בזמן הפנוי (${web.length})</h3><div class="muted" style="margin:-4px 2px 6px">לפני הוובינר, בלי לחץ. מי שלא דיברת איתו יימחק לבד אחרי הוובינר.</div>${sortList(web)}` : ''}
+    ${web.length ? `<h3 id="sec-web">&#x1F3A5; נרשמו לוובינר (${web.length})</h3>${sortList(web)}` : ''}
     <h3>ללא תאריך חזרה (${none.length})</h3>${sortList(none)}
     <h3>בשבוע הקרוב (${week.length})</h3>${sortList(week)}`;
+}
+
+/* נרשמי וובינר אחרי הוובינר: שאלה לשמואל. שום דבר לא נמחק בלי אישור (24.12.26) */
+function webAskCard() {
+  const q = S.data.webAsk; if (!q) return '';
+  const L = S.webAsk;
+  return `<div class="card" style="border-color:var(--amber)"><b>&#x1F3A5; ${esc(q.label)} עבר. למחוק את הנרשמים שלא דיברו איתם?</b>
+    ${!L ? '<div class="row" style="margin-top:8px"><button class="btn" onclick="webAskLoad()">הצג רשימה</button></div>'
+    : !L.length ? '<div class="muted">אין את מי למחוק</div><div class="row" style="margin-top:8px"><button class="btn light" onclick="webAskDo(\'keep\')">סגירה</button></div>'
+    : `<div class="muted" style="margin:6px 0">${L.map(x => esc(x[1])).join(' · ')}</div><div class="row"><button class="btn danger" onclick="webAskDo('do')">למחוק ${L.length}</button><button class="btn light" onclick="webAskDo('keep')">להשאיר את כולם</button></div>`}</div>`;
+}
+async function webAskLoad() { busy(true); try { S.webAsk = (await call('webReg', { clean: 'dry' })).rows; render(); } catch (e) { toast(e.message || String(e), true); } finally { busy(false); } }
+async function webAskDo(how) {
+  if (how === 'do' && !confirm('למחוק ' + S.webAsk.length + ' נרשמים? לפני המחיקה נשמר גיבוי.')) return;
+  busy(true);
+  try { const r = await call('webReg', { clean: how, ids: (S.webAsk || []).map(x => x[0]) }); S.data.webAsk = null; S.webAsk = null; toast(how === 'do' ? 'נמחקו ' + r.n : 'נשארו כולם'); render(); if (how === 'do') reload(true); }
+  catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
 }
 
 /* ---------- כל השורות ---------- */
@@ -799,7 +832,10 @@ function openDayRep(date) { S.dayRep = { date: date || isoToday(), html: '', loa
 function isoToday() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 async function loadDayRep() {
   const R = S.dayRep;
-  try { const r = await call('dayReport', { date: R.date }); if (S.dayRep !== R) return; R.html = r.html; }
+  try {
+    if (!await clockFlushed()) throw new Error('השעה נרשמה בטלפון ותישלח כשתהיה קליטה. אחרי זה הדוח יחכה לך במסך "היום"');
+    if (S.dn && S.dn.p) await S.dn.p;
+    const r = await call('dayReport', { date: R.date }); if (S.dayRep !== R) return; R.html = r.html; }
   catch (e) { R.err = heErr(e.message || String(e)); }
   R.loading = false;
   const el = document.getElementById('drCard');
@@ -836,7 +872,9 @@ async function dlDayRep() {
 S.hours = null; S.salMonth = '';
 async function loadHours() {
   if (!S.data || !S.data.canSalary) return;
-  try { S.hours = await call('hours'); dnSync(S.hours.dayNote); if (['today', 'salary', 'clients'].includes(S.view) && !isTyping()) render(); bonusPopup(); }
+  const n = S.clockN || 0;
+  try { const h = await call('hours'); if (n !== (S.clockN || 0)) return loadHours(); // נלחץ שעון בזמן הטעינה – קוראים שוב
+    S.hours = h; clockReplay(); dnSync(S.hours.dayNote); if (['today', 'salary', 'clients'].includes(S.view) && !isTyping()) render(); bonusPopup(); }
   catch (e) { }
 }
 function openShift() { return S.hours && S.hours.rows.filter(x => x.in && !x.out).pop(); }
@@ -916,14 +954,50 @@ function clockApply(r) {
   if (r.rows) S.hours.rows = r.rows;
   if (r.rep) S.hours.rep = r.rep;
 }
+/* השעון נרשם מיד במסך ונשמר ברקע (שמואל, 24.12.26). אותם כללים כמו clock_ בשרת; הפעלה חוזרת לא משנה כלום */
+function clockLocal(type, at) {
+  const H = S.hours; if (!H) return;
+  const d = new Date(at), day = iso(d), hm = pad2(d.getHours()) + ':' + pad2(d.getMinutes()), rep = H.rep = { ...(H.rep || {}) }, o = openShift();
+  if (type === 'in') {
+    if (o) return;
+    H.rows = [...H.rows, { date: day, in: hm, out: '', hours: 0, note: '', by: S.data.me, id: '' }];
+    rep.brk = ''; if (rep.pend === day) rep.pend = '';
+    return;
+  }
+  if (o) {
+    const mins = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+    H.rows = H.rows.map(x => x === o ? { ...x, out: hm, hours: Math.round(((mins(hm) - mins(x.in) + 1440) % 1440) / 60 * 100) / 100 } : x);
+  }
+  if (type === 'break') { if (o) rep.brk = hm; }
+  else if (o || rep.brk) { rep.brk = ''; rep.pend = o ? o.date : day; }
+}
+function clockReplay() { outbox().filter(x => x.action === 'clock').forEach(x => clockLocal(x.args.type, x.at)); }
+function clockDone(r) {
+  S.clockN = (S.clockN || 0) + 1;
+  if (!S.hours) return;
+  if (!r || !r.rows) return void loadHours();
+  clockApply(r); clockReplay();
+  if (S.view === 'today' && !isTyping()) render();
+}
+function clockQueue(type, msg) {
+  S.clockN = (S.clockN || 0) + 1;
+  clockLocal(type, Date.now());
+  bgQueue('clock', type === 'out' ? { type, hold: 1 } : { type }, msg);
+}
+/** מחכה שהשעון יגיע לשרת (הדוח היומי נבנה שם). false = עוד לא נשמר */
+async function clockFlushed() {
+  for (let i = 0; i < 100; i++) {
+    if (!outbox().some(x => x.action === 'clock')) return true;
+    if (!S.pumping && S.bgOffline) return false;
+    await new Promise(r => setTimeout(r, 200));
+  }
+  return false;
+}
 /** יציאה: רושמת שעה ופותחת את הדוח לאישור. שום דבר לא נשלח כאן */
-async function clockOut() {
-  busy(true);
-  try {
-    if (S.dn) await dnSave();
-    const r = await call('clock', { type: 'out', hold: 1 }); clockApply(r);
-    toast('יציאה נרשמה'); openDayRep(r.rep.pend);
-  } catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
+function clockOut() {
+  dnSave();
+  clockQueue('out', 'יציאה נרשמה');
+  openDayRep(S.hours.rep.pend);
 }
 async function repApprove() {
   const date = repPend(), N = S.dn && S.dn.date === date ? S.dn : null;
@@ -935,11 +1009,10 @@ async function repApprove() {
     toast(r.already ? 'הדוח כבר נשלח' : 'אושר, הדוח נשלח'); go('today');
   } catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
 }
-async function clockDo(type) {
+function clockDo(type) {
   const back = type === 'in' && S.hours.rep && S.hours.rep.brk;
-  busy(true);
-  try { clockApply(await call('clock', { type })); toast(type === 'break' ? 'יצאת להפסקה' : back ? 'חזרת מהפסקה' : 'כניסה נרשמה'); render(); if (type === 'in') loadHours(); }
-  catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
+  clockQueue(type, type === 'break' ? 'יצאת להפסקה' : back ? 'חזרת מהפסקה' : 'כניסה נרשמה');
+  render();
 }
 setInterval(() => { if (S.view === 'today' && openShift() && !isTyping()) render(); }, 60000);
 
@@ -1358,7 +1431,7 @@ function leadPanel(r) {
   const rel = related(r);
   return `<div class="top"><button class="btn ghost" onclick="closeLead()">&#x2192; חזרה</button><h2>${esc(v(r, 'A') || '(ללא שם)')}</h2></div>
   ${crmHead(r)}
-  ${r.webOnly ? `<div class="card" style="background:var(--app-debtors-bg);border-color:var(--chart-8-insurance)"><b>&#x1F3A5; נרשם ל${esc(r.webTag)}.</b> ${v(r, 'I').includes('היה ליד בעבר') ? 'היה ליד בעבר, וההרשמה היא הזדמנות לחזור אליו.' : 'שיחת היכרות לפני הוובינר, בזמן הפנוי.'} אחרי השיחה רושמים הערה, והליד נשאר. בלי הערה הוא יימחק אחרי הוובינר.</div>` : r.never ? `<div class="card" style="background:var(--app-debtors-bg);border-color:var(--chart-8-insurance)"><b>&#x1F44B; עוד אף אחד לא יצר קשר עם הליד הזה.</b> זה הזמן להתקשר. אחרי השיחה רושמים הערה, והסימון יורד.</div>` : ''}
+  ${r.webOnly ? `<div class="card" style="background:var(--app-debtors-bg);border-color:var(--chart-8-insurance)"><b>&#x1F3A5; נרשם ל${esc(r.webTag)}.</b> ${v(r, 'I').includes('היה ליד בעבר') ? 'היה ליד בעבר, וההרשמה היא הזדמנות לחזור אליו.' : 'שיחת היכרות לפני הוובינר.'} אחרי השיחה רושמים הערה.</div>` : r.never ? `<div class="card" style="background:var(--app-debtors-bg);border-color:var(--chart-8-insurance)"><b>&#x1F44B; עוד אף אחד לא יצר קשר עם הליד הזה.</b> זה הזמן להתקשר. אחרי השיחה רושמים הערה, והסימון יורד.</div>` : ''}
   <div class="card">
     <div>${statusBadge(r)}<span class="badge">${esc(v(r, 'G'))}</span><span class="badge">מטפל: ${esc(C || '—')}</span>${dueBadge(r)}</div>
     <div class="muted" style="margin-top:6px">שורה ${r.row} · תחילה ${esc(v(r, 'J') || '—')}${v(r, 'L') ? ' · סיום ' + esc(v(r, 'L')) : ''}${v(r, 'AE') ? ' · ערוץ: ' + esc(v(r, 'AE')) : ''}</div>
@@ -2283,9 +2356,43 @@ async function newLead(force) {
   if (fields.E && !(ph.length === 10 && ph.startsWith('0')) && !(ph.startsWith('972') && ph.length === 12)) {
     if (!confirm('מספר הטלפון לא נראה כמו 05XXXXXXXX. לשמור בכל זאת?')) return;
   }
-  const res = await writeCall('newLead', { fields, note: g('n_note'), force }, 'הליד נשמר');
-  if (res.duplicates) { document.getElementById('dup').innerHTML = dupHtml(res.duplicates); return; }
-  if (res.newRow) { clearDrafts('new'); S.view = 'today'; render(); openLead(res.newRow); }
+  // נשמר ברקע (שמואל, 24.12.26): כפילות נבדקת מיד מול הנתונים שבטלפון, והשרת בודק שוב
+  if (!force) { const d = localDups(fields); if (d.length) { document.getElementById('dup').innerHTML = dupHtml(d); return; } }
+  const note = g('n_note');
+  clearDrafts('new'); S.current = null; S.currentId = '';
+  bgQueue('newLead', { fields, note, force: !!force }, 'הליד נשמר ברקע');
+  go('today');
+}
+const normPh = p => { let d = String(p || '').replace(/\D/g, ''); if (d.startsWith('972')) d = '0' + d.slice(3); return d && !d.startsWith('0') ? '0' + d : d; };
+function localDups(f) {
+  const p = normPh(f.E), e = String(f.D || '').trim().toLowerCase();
+  return S.rows.filter(r => (p.length >= 9 && [normPh(v(r, 'E')), normPh(v(r, 'F'))].includes(p)) || (e && v(r, 'D').toLowerCase() === e))
+    .map(r => ({ row: r.row, name: v(r, 'A'), handler: v(r, 'C'), stage: v(r, 'G'), status: v(r, 'H') }));
+}
+/* לידים שנפתחו עכשיו: ממתינים לשמירה, נשמרו, או לא נשמרו. מה שלא נשמר נשאר בטלפון עד שמחליטים */
+const NL_KEY = 'yaadim-newlead-keep';
+S.nlDone = [];
+function newLeadKeep(it, why) { store(NL_KEY, [...(restore(NL_KEY) || []).filter(x => x.op !== it.op), { op: it.op, args: it.args, ...why }]); toast('הליד ' + it.args.fields.A + ' עוד לא נשמר. הפרטים במסך "היום"', true); }
+function newLeadDone(it, res) {
+  if (res && res.duplicates) return newLeadKeep(it, { dups: res.duplicates });
+  handleRes(res);
+  if (res && res.newRow) S.nlDone.push({ id: (((res.rows || [])[0] || {}).values || [])[ci('AO')] || '', row: res.newRow, name: it.args.fields.A });
+  else S.bgReplayed = true; // כבר נשמר בשליחה קודמת – טוענים מחדש כדי לראות אותו
+}
+function newLeadCards() {
+  const card = (color, html) => `<div class="card" style="border-color:var(--${color})">${html}</div>`;
+  return outbox().filter(x => x.action === 'newLead').map(x => card('line', `<b>${esc(x.args.fields.A)}</b> <span class="muted">${esc(x.args.fields.E)} · הליד נשמר ברקע…</span>`)).join('')
+    + (restore(NL_KEY) || []).map(x => card('amber', `<b>הליד ${esc(x.args.fields.A)} (${esc(x.args.fields.E)}) לא נשמר</b><div class="muted">${x.dups ? 'כבר קיים בגיליון: ' + x.dups.map(d => esc(d.name + ' · ' + d.stage + ' · ' + d.status + ' · מטפל: ' + d.handler)).join(' | ') : esc(x.err)}</div>
+      <div class="row" style="margin-top:8px">${x.dups ? `<button class="btn" onclick="newLeadDup('${x.op}')">פתח את הקיים</button>` : ''}<button class="btn light" onclick="newLeadAgain('${x.op}')">${x.dups ? 'צור בכל זאת' : 'נסה שוב'}</button><button class="btn ghost" onclick="newLeadDrop('${x.op}')">לא צריך</button></div>`)).join('')
+    + S.nlDone.map((x, i) => card('teal', `<div class="row" style="justify-content:space-between;margin:0"><b>&#x2713; ${esc(x.name)} נשמר</b><button class="btn" onclick="newLeadOpen(${i})">פתח כרטיס</button></div>`)).join('');
+}
+function newLeadOpen(i) { const x = S.nlDone.splice(i, 1)[0], r = S.rows.find(y => x.id && v(y, 'AO') === x.id); openLead(r ? r.row : x.row); }
+function newLeadDup(op) { const x = restore(NL_KEY).find(y => y.op === op), d = localDups(x.args.fields).pop(); if (d) openLead(d.row); else reload(); } // אחרי מיון בגיליון השורה זזה – מחפשים לפי הטלפון
+function newLeadDrop(op) { store(NL_KEY, (restore(NL_KEY) || []).filter(x => x.op !== op)); render(); }
+function newLeadAgain(op) {
+  const x = (restore(NL_KEY) || []).find(y => y.op === op); if (!x) return;
+  store(NL_KEY, restore(NL_KEY).filter(y => y.op !== op));
+  const { _op, ...args } = x.args; bgQueue('newLead', { ...args, force: !!x.dups || args.force }, 'הליד נשמר ברקע'); render();
 }
 
 /* ---------- כללי ---------- */
