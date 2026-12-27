@@ -2917,18 +2917,27 @@ function asToLead(r) {
   if (L.E || L.D) checkDup();
 }
 /* ---------- שמירה באנשי קשר (אפרים, 19.11.26) ----------
- * אפליקציית אינטרנט לא יכולה לשמור איש קשר לבד: יוצרים כרטיס vCard. בטלפון נפתח מסך השיתוף (בוחרים "אנשי קשר"),
- * ואם אין שיתוף – הכרטיס יורד ונפתח באנשי הקשר. השם: "<שם> ליד", ובשורות שאינן ליד – "<שם> לקוח". */
+ * נפתח חלון "איש קשר חדש" של Google כשהפרטים כבר מלאים, ורק לוחצים שמירה (שמואל, 27.12.26 – במקום הורדת קובץ).
+ * האיש נשמר בחשבון Google הראשי של הטלפון ומופיע באנשי הקשר דרך הסנכרון. באייפון נשאר הכרטיס (vCard), שפותח שם חלון שמירה. השם: "<שם> ליד", ובשורות שאינן ליד – "<שם> לקוח". */
 async function saveContact() {
   const r = S.current, phone = v(r, 'E').replace(/\D/g, '');
   if (!phone) return toast('אין מספר טלפון', true);
   const name = (v(r, 'A') || 'ללא שם') + (r.isLead ? ' ליד' : ' לקוח');
   const intl = phone.startsWith('0') ? '+972' + phone.slice(1) : '+' + phone;
   const p2 = v(r, 'F').replace(/\D/g, ''), mail = clientEmail(r);
+  if (!IS_IOS) {
+    const q = { givenname: v(r, 'A') || 'ללא שם', familyname: r.isLead ? 'ליד' : 'לקוח', phone: intl };
+    if (mail) q.email = mail;
+    const l = document.createElement('a');
+    l.href = 'https://contacts.google.com/new?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&');
+    l.target = '_blank'; l.rel = 'noopener noreferrer';
+    document.body.appendChild(l); l.click(); l.remove();
+    return;
+  }
   const vcf = ['BEGIN:VCARD', 'VERSION:3.0', 'FN:' + name, 'N:;' + name + ';;;', 'TEL;TYPE=CELL:' + intl]
     .concat(p2.length >= 9 ? ['TEL;TYPE=CELL:' + (p2.startsWith('0') ? '+972' + p2.slice(1) : '+' + p2)] : [])
     .concat(mail ? ['EMAIL:' + mail] : []).concat(['END:VCARD']).join('\r\n');
-  // אנדרואיד לא מאפשר לאתר לפתוח ישר את מסך "הוספת איש קשר" (נוסה 19.11.26 – לא עבד), ולכן הכרטיס יורד ונפתח מההתראה
+  // באנדרואיד אי אפשר לפתוח מאתר את מסך "הוספת איש קשר" של הטלפון עצמו (נוסה 19.11.26 – לא עבד)
   const file = new File([vcf], name.replace(/[\/:*?"<>|]/g, '') + '.vcf', { type: 'text/x-vcard' });
   // תמיד הורדה (מסך השיתוף התנהג שונה בכל מכשיר)
   const a = document.createElement('a');
