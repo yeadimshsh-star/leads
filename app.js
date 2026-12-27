@@ -50,8 +50,14 @@ const RETRY_MS = [2000, 5000, 15000, 30000, 60000];
 const RETRY_MAX_TRIES = 8;
 // שגיאות זמניות של השרת (נעילה תפוסה, עומס של גוגל) – שווה לנסות שוב
 const RETRYABLE_RE = /lock|timed? ?out|too many|simultaneous|service|internal error|server error|try again later/i;
-function outbox() { return restore(OUTBOX_KEY) || []; }
-function outboxSet(list) { store(OUTBOX_KEY, list); }
+function outbox() { return S.obMem || restore(OUTBOX_KEY) || []; }
+// הזיכרון בטלפון מלא (27.12.26): מפנים קודם את עותק הנתונים, כדי ששינוי שממתין לא יאבד
+function storeSafe(key, val) {
+  const s = JSON.stringify(val);
+  try { localStorage.setItem(key, s); return true; } catch (e) { }
+  try { localStorage.removeItem(CACHE_KEY); localStorage.setItem(key, s); return true; } catch (e) { return false; }
+}
+function outboxSet(list) { S.obMem = storeSafe(OUTBOX_KEY, list) ? null : list; }
 function outboxDel(op) { outboxSet(outbox().filter(x => x.op !== op)); }
 function isTransient(e) {
   if (e && e.server) return false; // השרת ענה עם שגיאה – זו לא תקלת רשת
@@ -78,13 +84,13 @@ function applyPending() {
   }
 }
 /** extra (CRM, 14.12.26): {cb} = חזרה עם שעה ל-ID ({t, by} או null), {tp} = חם/פושר/קר (או null) – מוצגים מיד ונשמרים בתור */
-function bgWrite(action, args, okMsg, changes, extra) {
-  const r = S.current;
-  if (r) S.touchedId = S.currentId || r.row;
+function bgWrite(action, args, okMsg, changes, extra, tgt) {
+  const r = tgt || S.current; // tgt = שורה שאינה הכרטיס הפתוח (27.12.26)
+  if (r && r === S.current) S.touchedId = S.currentId || r.row;
   const ch = {};
   if (changes) for (const [l, f] of Object.entries(changes)) ch[l] = typeof f === 'function' ? { add: f.line } : f;
   const op = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const item = { op, action, args: { ...args, _op: op }, at: Date.now(), msg: okMsg || action, id: args.id || '', row: args.row, fp: args.fp || '', ch };
+  const item = { op, action, args: { ...args, _op: op }, at: Date.now(), msg: okMsg || action, id: args.id || '', row: args.row, fp: args.fp || '', ch, name: r ? v(r, 'A') : '' };
   if (extra && 'cb' in extra) item.cb = extra.cb;
   if (extra && 'tp' in extra) item.tp = extra.tp;
   outboxSet([...outbox(), item]);
@@ -93,23 +99,35 @@ function bgWrite(action, args, okMsg, changes, extra) {
   pump();
 }
 /** פעולה בתור שלא שייכת לשורה קיימת: ליד חדש ושעון (24.12.26) */
-function bgQueue(action, args, okMsg) {
+function bgQueue(action, args, okMsg, name) {
   const op = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  outboxSet([...outbox(), { op, action, args: { ...args, _op: op }, at: Date.now(), msg: okMsg || action, id: '', ch: null }]);
+  outboxSet([...outbox(), { op, action, args: { ...args, _op: op }, at: Date.now(), msg: okMsg || action, id: '', ch: null, name: name || '' }]);
   if (okMsg) toast(okMsg);
   pump();
 }
 // שעון: השרת מחשב את השעה לפי כמה זמן עבר מהלחיצה, כך ששעון לא מדויק בטלפון או שליחה מאוחרת לא משנים אותה
-const sendArgs = it => it.action === 'clock' ? { ...it.args, _age: Math.max(0, Date.now() - it.at) } : it.args;
+const sendArgs = it => ({ ...it.args, _age: Math.max(0, Date.now() - it.at) }); // בשאר הפעולות: שמירה שהגיעה באיחור נרשמת בלוג
 function bgDone(it, res) {
   if (it.action === 'clock') return clockDone(res);
   if (it.action === 'newLead') return newLeadDone(it, res);
+  if (res && res.dup) S.bgReplayed = true; // נשמר כבר בשליחה קודמת שהתשובה שלה אבדה – טוענים מחדש כדי לראות אותו
+  if (it.action === 'service' || it.action === 'sale') {
+    if (it.action === 'sale') { clearDrafts(it.id); S.bgReplayed = true; } // מביא את ההודעה החגיגית
+    if (res && res.newRow) S.nlDone.push({ id: rowId(res, res.newRow), row: res.newRow, name: it.name, t: it.action === 'sale' ? 'שורת הרכש של ' + it.name + ' נפתחה' : 'פניית השירות של ' + it.name + ' נפתחה' });
+  }
+  const toSale = it.action === 'sale' && res && res.newRow && S.current && S.currentId && S.currentId === it.id && document.getElementById('sheet').classList.contains('open');
+  if (it.action === 'update' && res && res.conflicts && res.conflicts.length) {
+    const ch = {}; res.conflicts.forEach(c => { if (it.args.changes[c]) ch[c] = it.args.changes[c]; });
+    failKeep({ ...it, args: { ...it.args, changes: ch } }, 'מישהו שינה את השדה בגיליון באותו זמן', true);
+    res = { ...res, conflicts: [] };
+  }
   handleRes(res);
+  if (toSale) { S.nlDone.pop(); openLead(res.newRow, true); }
 }
 function expireOld() {
-  const list = outbox(), fresh = list.filter(x => Date.now() - x.at < OUTBOX_MAX_AGE || x.action === 'newLead' || x.action === 'clock');
+  const list = outbox(), fresh = list.filter(x => Date.now() - x.at < OUTBOX_MAX_AGE || ['newLead', 'clock', 'service', 'sale'].includes(x.action));
   if (fresh.length < list.length) {
-    toast((list.length - fresh.length) + ' שינויים ישנים מלפני יותר מיומיים לא נשלחו ונמחקו. כדאי לבדוק את התאריכים.', true);
+    list.filter(x => !fresh.includes(x)).forEach(x => failKeep(x, 'חיכה יותר מיומיים בלי חיבור ולא נשלח'));
     outboxSet(fresh);
   }
 }
@@ -165,6 +183,7 @@ async function pump() {
         S.bgFail = true;
         if (it.action === 'newLead') { newLeadKeep(it, { err: heErr(String(r.error)) }); continue; }
         if (it.action === 'clock') loadHours();
+        if (it.action !== 'clock') { failKeep(it, heErr(String(r.error))); continue; }
         toast('השמירה לא הצליחה (' + (it.msg || it.action) + '): ' + String(r.error).replace(/[.\s]+$/, '') + '. השינוי לא נשמר.', true);
       }
       if (wait) break;
@@ -173,6 +192,7 @@ async function pump() {
     S.pumping = false;
     S.bgN = 0;
     setWho(false);
+    failFlush();
     if (wait) scheduleRetry();
     else if (outbox().length) pump(); // נוסף שינוי ברגע האחרון
     else {
@@ -192,6 +212,68 @@ function flushOutbox() {
   return true;
 }
 window.addEventListener('online', () => flushOutbox());
+/* ---------- שמירה שלא הצליחה (שמואל, 27.12.26: "שלא בטעות דברים נופלים או נתקעים") ----------
+ * כל שינוי שהשרת דחה, או שהתנגש עם שינוי בגיליון, נשאר בטלפון עם כל התוכן ומוצג במסך "היום" עד שמטפלים בו.
+ * במקביל נרשם בשרת (SaveWatch.js); אם לא טופל תוך חצי שעה – מייל לשמואל. */
+const FAIL_KEY = 'yaadim-fail-keep', FAILREP_KEY = 'yaadim-fail-rep';
+const FAIL_NAMES = { addNote: 'הערה', setNext: 'תאריך חזרה', setStatus: 'שינוי מצב', transfer: 'העברת טיפול', setCall: 'חזרה עם שעה', callResult: 'תוצאת שיחה', setTemp: 'חם/פושר/קר', growthMail: 'מייל ללקוח', service: 'פניית שירות', sale: 'מכירה', update: 'עריכת פרטים' };
+const fails = () => S.fkMem || restore(FAIL_KEY) || [];
+function failsSet(l) { S.fkMem = storeSafe(FAIL_KEY, l) ? null : l; }
+const rowId = (res, n) => { const x = (res.rows || []).find(y => y.row === n); return x ? String(x.values[ci('AO')] || '').trim() : ''; };
+const colName = c => (((S.data && S.data.headers) || [])[1] || [])[ci(c)] || c;
+/** מה המשתמש ניסה לשמור, בטקסט */
+function failText(it) {
+  const a = it.args || {}, p = a.purchase, out = [];
+  if (a.changes) Object.entries(a.changes).forEach(([c, x]) => out.push(String(colName(c)).trim() + ': ' + x.value));
+  if (p) out.push([p.G, p.C, p.M, p.O && p.O + ' ₪', p.N, p.note].filter(Boolean).join(' · '));
+  if (a.status) out.push('מצב: ' + a.status);
+  [a.text, a.note, a.reason].forEach(x => { if (x) out.push(String(x)); });
+  if (a.C) out.push('מטפל: ' + a.C); if (a.to) out.push('מטפל: ' + a.to);
+  [a.value, a.K, a.date].forEach(x => { if (x) out.push('תאריך: ' + dispDate(String(x))); });
+  return out.join('\n');
+}
+function failKeep(it, why, conflict) {
+  failsSet([...fails().filter(x => x.op !== it.op), { ...it, why, conflict: !!conflict, failAt: Date.now() }]);
+  failReport({ op: it.op, action: it.action, label: FAIL_NAMES[it.action] || it.action, name: it.name || '', id: it.id || (it.args || {}).id || '', why, body: failText(it).slice(0, 3000) });
+  toast((FAIL_NAMES[it.action] || 'השינוי') + (it.name ? ' של ' + it.name : '') + ' לא נשמר. הפרטים מחכים לך במסך "היום".', true);
+}
+function failReport(m) { store(FAILREP_KEY, [...(restore(FAILREP_KEY) || []), m].slice(-50)); if (!S.pumping) failFlush(); }
+async function failFlush() {
+  if (S.failBusy) return;
+  S.failBusy = true;
+  try { for (let l; (l = restore(FAILREP_KEY) || []).length;) { await call('saveFail', l[0]); store(FAILREP_KEY, (restore(FAILREP_KEY) || []).slice(1)); } }
+  catch (e) { } // אין חיבור – יישלח בפעם הבאה
+  finally { S.failBusy = false; }
+}
+function failTake(op, how) { const x = fails().find(y => y.op === op); if (x) { failsSet(fails().filter(y => y.op !== op)); failReport({ op, done: how }); } return x; }
+function failCards() {
+  return fails().map(x => { const noteCol = x.conflict && x.args.changes && x.args.changes.I; return `<div class="card" style="border-color:var(--danger)"><b>&#x26A0; ${esc(FAIL_NAMES[x.action] || x.action)}${x.name ? ' של ' + esc(x.name) : ''} – לא נשמר</b>
+    <div class="muted">${esc(x.why)}</div><div class="notes" style="margin-top:6px;white-space:pre-wrap">${esc(failText(x))}</div>
+    <div class="row" style="margin-top:8px">${noteCol ? '' : `<button class="btn" onclick="failRetry('${x.op}')">לשמור שוב</button>`}<button class="btn light" onclick="failCopy('${x.op}')">העתקת הטקסט</button>${x.id ? `<button class="btn light" onclick="failOpen('${x.op}')">פתיחת הכרטיס</button>` : ''}<button class="btn ghost" onclick="failDrop('${x.op}')">טיפלתי, להסיר</button></div></div>`; }).join('');
+}
+function failRetry(op) {
+  const x = fails().find(y => y.op === op); if (!x) return;
+  const { _op, ...args } = x.args; let ch = x.ch;
+  if (x.action === 'update') {
+    const r = S.rows.find(y => x.id && v(y, 'AO') === x.id) || (!x.id && rowByNum(x.row)); if (!r) return toast('הכרטיס לא נמצא. כדאי לרענן ולנסות שוב', true);
+    const cs = {}; ch = {};
+    for (const [c, y] of Object.entries(args.changes)) { const cur = r.values[ci(c)] || ''; if (x.conflict && !confirm(`${String(colName(c)).trim()}: בגיליון כתוב עכשיו "${cur || 'ריק'}".\nלהחליף ל"${y.value || 'ריק'}"?`)) return; cs[c] = { old: cur, value: y.value }; ch[c] = showVal(c, y.value); }
+    args.changes = cs;
+  }
+  failTake(op, 'נשלח שוב');
+  const n = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  outboxSet([...outbox(), { op: n, action: x.action, args: { ...args, _op: n }, at: Date.now(), msg: x.msg, id: x.id, row: x.row, fp: x.fp, ch, name: x.name, ...('cb' in x ? { cb: x.cb } : {}), ...('tp' in x ? { tp: x.tp } : {}) }]);
+  buildRows(); render(); pump();
+}
+function failDrop(op) { if (!confirm('להסיר? מה שכתוב כאן לא יישמר.')) return; failTake(op, 'הוסר'); render(); setWho(false); }
+function failOpen(op) { const x = fails().find(y => y.op === op), r = x && S.rows.find(y => v(y, 'AO') === x.id); if (r) openLead(r.row); else toast('הכרטיס לא נמצא. כדאי לרענן', true); }
+async function failCopy(op) { const x = fails().find(y => y.op === op); try { await navigator.clipboard.writeText(failText(x)); toast('הטקסט הועתק'); } catch (e) { toast('ההעתקה לא הצליחה. אפשר לסמן את הטקסט ולהעתיק', true); } }
+const showVal = (c, val) => ['J', 'K', 'L'].includes(c) && /^\d{4}-\d\d-\d\d$/.test(val) ? dispDate(val) : val;
+/** עריכת שדות ברקע. changes = {עמודה: {old, value}} */
+function bgUpdate(r, changes, msg, more) {
+  const ch = {}; for (const [c, x] of Object.entries(changes)) ch[c] = showVal(c, x.value);
+  bgWrite('update', { row: r.row, fp: r.fp, id: v(r, 'AO'), changes, ...(more || {}) }, msg, ch, undefined, r);
+}
 async function writeCall(action, args, okMsg) {
   busy(true);
   try {
@@ -225,6 +307,7 @@ function setWho(updating) {
   const pend = outbox().length;
   const line = S.bgN ? '💾 שומר' + (S.bgN > 1 ? ' ' + S.bgN + ' שינויים' : '') + '…'
     : pend ? '<span style="color:var(--danger)">⚠ ' + pend + ' שינויים ממתינים לשליחה</span>'
+    : fails().length ? '<span style="color:var(--danger);cursor:pointer" onclick="go(\'today\')">⚠ ' + fails().length + ' לא נשמרו</span>'
     : updating ? 'מתעדכן…' : at;
   document.getElementById('who').innerHTML = 'שלום ' + esc(S.data ? S.data.me : '') + '<br>' + line;
   const bs = document.getElementById('bgSave');
@@ -274,6 +357,7 @@ function startFromCache() {
   buildRows(); render(); setWho(true);
 }
 function maybeRefresh() {
+  if (document.visibilityState === 'visible' && (restore(FAILREP_KEY) || []).length) failFlush();
   if (document.visibilityState === 'visible' && !S.bgN && outbox().length) { flushOutbox(); return; }
   if (document.visibilityState === 'visible' && S.loadedAt && Date.now() - S.loadedAt > REFRESH_MS && !isTyping()) reload(true);
 }
@@ -544,7 +628,7 @@ function viewToday() {
       <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='';S.f.q='';go('all')"><b>${mineAll.filter(r => !r.webOnly).length}</b><span>לידים פתוחים שלי</span></div>
       <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='stock';S.f.q='';go('all')"><b>${stock}</b><span>מלאי</span></div>
     </div>
-    ${meetBanner()}${webAskCard()}${newLeadCards()}
+    ${meetBanner()}${webAskCard()}${failCards()}${newLeadCards()}
     <div class="row" style="margin:0 0 10px">${DAYREP_VIEWERS.includes(S.data.me) ? `<button class="btn light" onclick="openDayRep()">&#x1F4CA; דוח יומי</button>` : ''}${S.data.canClients ? `<button class="btn light" onclick="openSvc()">&#x1F6CE; פניית שירות חדשה</button>` : ''}</div>
     <div class="muted" style="margin:-2px 2px 8px">לסידור ידני: לחיצה ארוכה על ליד וגרירה. הסדר נשמר לך בלבד.</div>
     ${nowRows.length ? `<h3 id="sec-now" class="nowh">&#x23F0; עכשיו – הבטחת לחזור (${nowRows.length})</h3><div class="nowgrp">${nowRows.map(leadItem).join('')}</div>` : ''}
@@ -1793,7 +1877,7 @@ function editNotes() {
 async function saveNotes() {
   const t = document.getElementById('notesEdit');
   if (t.value === t.dataset.old) return openLead(S.current.row, true);
-  await writeCall('update', { ...ref(), changes: { I: { old: t.dataset.old, value: t.value } } }, 'הסיכום נשמר');
+  bgUpdate(S.current, { I: { old: t.dataset.old, value: t.value } }, 'הסיכום נשמר');
   openLead(S.current.row, true);
 }
 function dayName(isoVal) { if (!isoVal) return ''; const [y, m, d] = isoVal.split('-').map(Number); return DAY_NAMES[new Date(y, m - 1, d).getDay()]; }
@@ -2125,7 +2209,7 @@ async function markMeetPaid(n) {
   const p = rowByNum(n);
   if (!p || !confirm(`לסמן שהתשלום על הפגישה של ${v(p, 'A')} התקבל?\n(בשורת הרכש: "שולם" = כן)`)) return;
   const back = S.current && S.current.row;
-  await writeCall('update', { row: p.row, fp: p.fp, id: v(p, 'AO'), changes: { Q: { old: v(p, 'Q'), value: 'כן' } } }, 'עודכן: התשלום התקבל');
+  bgUpdate(p, { Q: { old: v(p, 'Q'), value: 'כן' } }, 'עודכן: התשלום התקבל');
   if (back) openLead(back, true);
 }
 /** ההודעה ללקוח: אם נקבעה פגישה – מועד, יומן, שאלון ותשלום; אם עוד לא – שאלון ותשלום, והמועד בהמשך */
@@ -2261,10 +2345,9 @@ async function sale() {
   const g = id => document.getElementById(id).value.trim();
   const purchase = { G: g('s_G'), C: g('s_C'), J: g('s_J'), M: g('s_M'), O: g('s_O'), P: g('s_P'), Q: g('s_Q'), N: g('s_N'), note: g('s_note'), refund: document.getElementById('s_refund').checked };
   if (!confirm(`לפתוח שורת ${purchase.G} עבור ${v(S.current, 'A')}?${purchase.C ? '' : '\n(בלי יועץ – אפרים יקבל מייל להזין יועץ)'}`)) return;
-  const res = await writeCall('sale', { ...ref(), purchase }, 'נפתחה שורת רכש');
-  clearDrafts(S.currentId);
-  if (res.newRow) openLead(res.newRow, true);
-  reload(true); // מביא את ההודעה החגיגית ואת הסימון בעמודה R
+  if (!String(purchase.G).startsWith('רכש')) return toast('בחר שלב רכש', true);
+  bgWrite('sale', { ...ref(), purchase }, 'שורת הרכש נפתחת ברקע', { H: 'נמכר', K: '' }, { cb: null }); // הטיוטה נמחקת רק אחרי אישור השרת (bgDone)
+  openLead(S.current.row, true); // כשהשרת מאשר – הכרטיס עובר לשורת הרכש (bgDone)
 }
 
 /* ---------- כל השדות ---------- */
@@ -2305,7 +2388,8 @@ async function saveFields() {
     if (!same) changes[el.dataset.c] = { old, value: val };
   });
   if (!Object.keys(changes).length) return toast('לא שונה אף שדה');
-  await writeCall('update', { ...ref(), changes, strictReason: true }, 'השינויים נשמרו');
+  if (changes.H && changes.H.value === 'סיום' && !(changes.AQ ? changes.AQ.value : v(S.current, 'AQ')).trim()) return toast('כדי לסגור צריך סיבת סיום. השתמש בכפתור "סיום" או מלא את "סיבת סיום".', true);
+  bgUpdate(S.current, changes, 'השינויים נשמרו', { strictReason: true });
   openLead(S.current.row, true);
 }
 
@@ -2372,7 +2456,7 @@ function localDups(f) {
 /* לידים שנפתחו עכשיו: ממתינים לשמירה, נשמרו, או לא נשמרו. מה שלא נשמר נשאר בטלפון עד שמחליטים */
 const NL_KEY = 'yaadim-newlead-keep';
 S.nlDone = [];
-function newLeadKeep(it, why) { store(NL_KEY, [...(restore(NL_KEY) || []).filter(x => x.op !== it.op), { op: it.op, args: it.args, ...why }]); toast('הליד ' + it.args.fields.A + ' עוד לא נשמר. הפרטים במסך "היום"', true); }
+function newLeadKeep(it, why) { if (why.err) failReport({ op: it.op, action: 'newLead', label: 'ליד חדש', name: it.args.fields.A, id: '', why: why.err, body: JSON.stringify(it.args.fields) + ' ' + (it.args.note || '') }); store(NL_KEY, [...(restore(NL_KEY) || []).filter(x => x.op !== it.op), { op: it.op, args: it.args, ...why }]); toast('הליד ' + it.args.fields.A + ' עוד לא נשמר. הפרטים במסך "היום"', true); }
 function newLeadDone(it, res) {
   if (res && res.duplicates) return newLeadKeep(it, { dups: res.duplicates });
   handleRes(res);
@@ -2381,17 +2465,18 @@ function newLeadDone(it, res) {
 }
 function newLeadCards() {
   const card = (color, html) => `<div class="card" style="border-color:var(--${color})">${html}</div>`;
-  return outbox().filter(x => x.action === 'newLead').map(x => card('line', `<b>${esc(x.args.fields.A)}</b> <span class="muted">${esc(x.args.fields.E)} · הליד נשמר ברקע…</span>`)).join('')
+  return outbox().filter(x => x.action === 'service' || x.action === 'sale').map(x => card('line', `<b>${esc(x.name)}</b> <span class="muted">${x.action === 'sale' ? 'שורת הרכש נפתחת' : 'פניית השירות נשמרת'} ברקע…</span>`)).join('')
+    + outbox().filter(x => x.action === 'newLead').map(x => card('line', `<b>${esc(x.args.fields.A)}</b> <span class="muted">${esc(x.args.fields.E)} · הליד נשמר ברקע…</span>`)).join('')
     + (restore(NL_KEY) || []).map(x => card('amber', `<b>הליד ${esc(x.args.fields.A)} (${esc(x.args.fields.E)}) לא נשמר</b><div class="muted">${x.dups ? 'כבר קיים בגיליון: ' + x.dups.map(d => esc(d.name + ' · ' + d.stage + ' · ' + d.status + ' · מטפל: ' + d.handler)).join(' | ') : esc(x.err)}</div>
       <div class="row" style="margin-top:8px">${x.dups ? `<button class="btn" onclick="newLeadDup('${x.op}')">פתח את הקיים</button>` : ''}<button class="btn light" onclick="newLeadAgain('${x.op}')">${x.dups ? 'צור בכל זאת' : 'נסה שוב'}</button><button class="btn ghost" onclick="newLeadDrop('${x.op}')">לא צריך</button></div>`)).join('')
-    + S.nlDone.map((x, i) => card('teal', `<div class="row" style="justify-content:space-between;margin:0"><b>&#x2713; ${esc(x.name)} נשמר</b><button class="btn" onclick="newLeadOpen(${i})">פתח כרטיס</button></div>`)).join('');
+    + S.nlDone.map((x, i) => card('teal', `<div class="row" style="justify-content:space-between;margin:0"><b>&#x2713; ${esc(x.t || x.name + ' נשמר')}</b><button class="btn" onclick="newLeadOpen(${i})">פתח כרטיס</button></div>`)).join('');
 }
 function newLeadOpen(i) { const x = S.nlDone.splice(i, 1)[0], r = S.rows.find(y => x.id && v(y, 'AO') === x.id); openLead(r ? r.row : x.row); }
 function newLeadDup(op) { const x = restore(NL_KEY).find(y => y.op === op), d = localDups(x.args.fields).pop(); if (d) openLead(d.row); else reload(); } // אחרי מיון בגיליון השורה זזה – מחפשים לפי הטלפון
-function newLeadDrop(op) { store(NL_KEY, (restore(NL_KEY) || []).filter(x => x.op !== op)); render(); }
+function newLeadDrop(op) { failReport({ op, done: 'הוסר' }); store(NL_KEY, (restore(NL_KEY) || []).filter(x => x.op !== op)); render(); }
 function newLeadAgain(op) {
   const x = (restore(NL_KEY) || []).find(y => y.op === op); if (!x) return;
-  store(NL_KEY, restore(NL_KEY).filter(y => y.op !== op));
+  store(NL_KEY, restore(NL_KEY).filter(y => y.op !== op)); if (x.err) failReport({ op, done: 'נשלח שוב' });
   const { _op, ...args } = x.args; bgQueue('newLead', { ...args, force: !!x.dups || args.force }, 'הליד נשמר ברקע'); render();
 }
 
@@ -2536,7 +2621,8 @@ function serviceStatusCard(r) {
 async function serviceDone() {
   const t = (document.getElementById('svcDone') || {}).value.trim();
   if (!t) return toast('כתוב בקצרה איך הפנייה טופלה', true);
-  await writeCall('setStatus', { ...ref(), status: 'סיום', note: '[טופל] ' + t }, 'הפנייה נסגרה');
+  bgWrite('setStatus', { ...ref(), status: 'סיום', note: '[טופל] ' + t }, 'הפנייה נסגרה', { H: 'סיום', K: '', I: addLine(stampNow() + ' ' + S.data.me + ': [טופל] ' + t) }, { cb: null });
+  clearDrafts(S.currentId);
   openLead(S.current.row, true);
 }
 function serviceNewCard(r) {
@@ -2558,8 +2644,9 @@ async function serviceNew() {
   const on = document.querySelector('.svcC.on'), K = document.getElementById('svcK').value;
   if (!note) return toast('כתוב במה מדובר בפנייה', true);
   if (!on) return toast('בחר מי מטפל', true);
-  const res = await writeCall('service', { ...ref(), note, C: on.dataset.h, K }, 'נפתחה פניית שירות');
-  if (res.newRow) openLead(res.newRow);
+  bgQueue('service', { ...ref(), note, C: on.dataset.h, K }, 'פניית השירות נשמרת ברקע', v(S.current, 'A'));
+  const d = restore(DRAFT_KEY) || {}; delete d[S.currentId + ':svcNote']; store(DRAFT_KEY, d);
+  openLead(S.current.row, true);
 }
 /* ---------- פניית שירות מהירה + הכתבה קולית (אפרים, 25.11.26) ----------
  * בכיוון ההפוך: פותחים פנייה ובוחרים לקוח מהרשימה, במקום לחפש כרטיס. אפשר גם להכתיב בקול,
@@ -2634,10 +2721,9 @@ async function svcSubmit() {
   if (!r) return toast('בחר לקוח', true);
   if (!st.note.trim()) return toast('כתוב במה מדובר בפנייה', true);
   if (!st.C) return toast('בחר מי מטפל', true);
-  const res = await writeCall('service', { row: r.row, fp: r.fp, id: v(r, 'AO'), note: st.note.trim(), C: st.C, K: st.K }, 'נפתחה פניית שירות ל' + v(r, 'A'));
+  bgQueue('service', { row: r.row, fp: r.fp, id: v(r, 'AO'), note: st.note.trim(), C: st.C, K: st.K }, 'פניית השירות של ' + v(r, 'A') + ' נשמרת ברקע', v(r, 'A'));
   S.svc = null;
   S.view = 'today'; render();
-  if (res && res.newRow) openLead(res.newRow);
 }
 const DICT_MAX_SEC = 120;
 async function dictStart(target) {
@@ -2775,8 +2861,8 @@ async function asSaveNote() {
   const note = String(r.note || '').trim();
   if (!note && !r.K) return toast('אין מה לשמור', true);
   const base = { row: row.row, fp: row.fp, id: v(row, 'AO') };
-  if (note) await writeCall('addNote', { ...base, text: note }, r.K ? '' : 'ההערה נשמרה');
-  if (r.K) await writeCall('setNext', { ...base, value: r.K }, note ? 'ההערה ותאריך החזרה נשמרו' : 'תאריך החזרה נקבע');
+  if (note) bgWrite('addNote', { ...base, text: note }, 'ההערה נשמרה', { I: addLine(stampNow() + ' ' + S.data.me + ': ' + note) }, undefined, row);
+  if (r.K) bgWrite('setNext', { ...base, value: r.K }, note ? 'ההערה ותאריך החזרה נשמרו' : 'תאריך החזרה נקבע', { K: dispDate(r.K) }, { cb: null }, row);
   S.as = {}; render();
   openLead(row.row);
 }
@@ -2786,7 +2872,7 @@ async function asSaveEdit() {
   const changes = {};
   Object.entries(r.edit || {}).forEach(([c, val]) => { val = String(val || '').trim(); if (val && val !== v(row, c)) changes[c] = { old: row.values[ci(c)] || '', value: val }; });
   if (!Object.keys(changes).length) return toast('אין שינוי לשמור', true);
-  await writeCall('update', { row: row.row, fp: row.fp, id: v(row, 'AO'), changes }, 'הפרטים עודכנו');
+  bgUpdate(row, changes, 'הפרטים עודכנו');
   S.as = {}; render();
   openLead(row.row);
 }
