@@ -415,7 +415,9 @@ function buildRows() {
     // נרשמי וובינר (24.12.26): קבוצה נפרדת, לפי הזמן הפנוי. webReg = נפתח מההרשמה ועוד לא דיברו איתו ולא קבעו לו חזרה
     r.webTag = r.isLead && r.active ? webTagOf(values[8]) : '';
     r.webOnly = !!r.webTag && v(r, 'AE') === 'וובינר' && webUntouched(values[8]); // לא נספר בסטטיסטיקות
-    r.webReg = r.fresh && r.webOnly;
+    // מי שנפתח מההרשמה נשאר בקבוצה גם אחרי שיחה ותאריך חזרה, עד סוף יום הוובינר (בקשת נריה, אישור שמואל 27.12.26). מלאי – יוצא
+    r.webTalked = !!r.webTag && !r.webOnly && v(r, 'AE') === 'וובינר' && v(r, 'AG').trim() === r.webTag;
+    r.webReg = (r.fresh && r.webOnly) || ((r.webOnly || r.webTalked) && r.due !== 'stock' && webDayOf(r.webTag) >= t);
     if (r.webReg) r.fresh = false;
     // CRM (14.12.26): הקשר האחרון לפי ההערות (ואם אין – J); ליד פעיל בלי קשר 7 ימים ומעלה = "לא דיברו שבוע"
     r.lastTouch = lastTouch(values[8], values[9]);
@@ -445,6 +447,13 @@ function neverContacted(notes) {
 }
 /** "נרשם לוובינר <שם>" מההערות → שם הוובינר, אחרת '' */
 function webTagOf(notes) { const m = String(notes || '').match(/וובינר: נרשם לוובינר ([^\n,]+)/); return m ? m[1].trim() : ''; }
+/** "וובינר עסקים קטנים 4.1.27" → היום של הוובינר; בלי תאריך בשם → 0 */
+function webDayOf(tag) { const m = String(tag).match(/(\d{1,2})[.\/](\d{1,2})[.\/](\d{4}|\d{2})(?!\d)/); return m ? new Date(m[3].length === 2 ? 2000 + +m[3] : +m[3], m[2] - 1, +m[1]).getTime() : 0; }
+/** סדר הקבוצה: מי שצריך לחזור אליו היום או באיחור, אחר כך מי שעוד לא דיברו איתו, ובסוף חזרות עתידיות */
+function webSort(rows) {
+  const g = r => r.due === 'overdue' || r.due === 'today' ? 0 : r.due === 'future' ? 2 : 1;
+  return manualSort(rows).sort((a, b) => g(a) - g(b) || (g(a) === 1 ? 0 : byDue(a, b)));
+}
 /** אף אחד לא דיבר איתו: רק שורות ייבוא או "לא ענה" – זהה ל-webRegUntouched_ בשרת */
 function webUntouched(notes) {
   return String(notes || '').split('\n').map(x => x.trim()).filter(Boolean).every(l => {
@@ -556,12 +565,12 @@ function statusBadge(r) {
 }
 function leadItem(r) {
   const phone = v(r, 'E');
-  const cls = isDueNow(r) ? 'now' : r.fresh || r.webReg ? 'fresh' : r.active && (r.due === 'overdue' || r.due === 'today') ? r.due : '';
+  const cls = isDueNow(r) ? 'now' : r.fresh || (r.webReg && r.due !== 'overdue' && r.due !== 'today') ? 'fresh' : r.active && (r.due === 'overdue' || r.due === 'today') ? r.due : '';
   return `<div class="card lead ${cls}" data-id="${esc(v(r, 'AO'))}" onclick="openLead(${r.row})">
     <div class="main">
       <div class="name">${esc(v(r, 'A') || '(ללא שם)')}</div>
       <div class="sub">${esc(v(r, 'G'))} · ${esc(v(r, 'C'))}</div>
-      <div>${r.isService ? '<span class="badge orange">&#x1F6CE; פניית שירות</span>' : ''}${r.isLead && r.active && String(v(r, 'I')).includes('[נשלח קישור לקביעת פגישה') ? '<span class="badge orange">&#x1F4C5; נשלח קישור – הלקוח עוד לא קבע</span>' : ''}${freshBadge(r)}${webBadge(r)}${statusBadge(r)}${r.webReg ? '' : dueBadge(r)}${cbBadge(r)}${r.active ? tempBadge(r) : ''}${staleBadge(r)}</div>
+      <div>${r.isService ? '<span class="badge orange">&#x1F6CE; פניית שירות</span>' : ''}${r.isLead && r.active && String(v(r, 'I')).includes('[נשלח קישור לקביעת פגישה') ? '<span class="badge orange">&#x1F4C5; נשלח קישור – הלקוח עוד לא קבע</span>' : ''}${freshBadge(r)}${webBadge(r)}${statusBadge(r)}${r.webReg && r.kTime === null ? '' : dueBadge(r)}${cbBadge(r)}${r.active ? tempBadge(r) : ''}${staleBadge(r)}</div>
     </div>
     <div class="acts" onclick="event.stopPropagation()">
       ${phone ? `<a class="icon ph" href="tel:${esc(phone)}" onclick="return dial(this)" title="חיוג">${ICON.phone}</a>
@@ -611,7 +620,7 @@ function viewToday() {
   const mine = mineAll.filter(r => !nowSet.has(r.row));
   // לידים שעוד לא דיברו איתם – למעלה, ובנפרד (לא מופיעים שוב בשאר הקבוצות)
   const fresh = manualSort(mine.filter(r => r.fresh));
-  const web = manualSort(mine.filter(r => r.webReg)); // נרשמי הוובינר – בקבוצה משלהם
+  const web = webSort(mine.filter(r => r.webReg)), webDue = web.filter(r => r.due === 'overdue' || r.due === 'today').length; // נרשמי הוובינר – בקבוצה משלהם
   const rest = mine.filter(r => !r.fresh && !r.webReg);
   const over = manualSort(rest.filter(r => r.due === 'overdue'));
   const tod = manualSort(rest.filter(r => r.due === 'today'));
@@ -635,7 +644,7 @@ function viewToday() {
     <h3 id="sec-today">להיום (${tod.length})</h3>${sortList(tod)}
     <h3 id="sec-over">באיחור (${over.length})</h3>${sortList(over)}
     ${fresh.length ? `<h3 id="sec-fresh">&#x1F44B; עוד לא דיברו איתם (${fresh.length})</h3>${sortList(fresh)}` : ''}
-    ${web.length ? `<h3 id="sec-web">&#x1F3A5; נרשמו לוובינר (${web.length})</h3>${sortList(web)}` : ''}
+    ${web.length ? `<h3 id="sec-web">&#x1F3A5; נרשמו לוובינר (${web.length}${webDue ? ` · לחזור היום: ${webDue}` : ''})</h3>${sortList(web)}` : ''}
     <h3>ללא תאריך חזרה (${none.length})</h3>${sortList(none)}
     <h3>בשבוע הקרוב (${week.length})</h3>${sortList(week)}`;
 }
