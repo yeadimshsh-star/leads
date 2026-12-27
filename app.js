@@ -415,9 +415,11 @@ function buildRows() {
     // נרשמי וובינר (24.12.26): קבוצה נפרדת, לפי הזמן הפנוי. webReg = נפתח מההרשמה ועוד לא דיברו איתו ולא קבעו לו חזרה
     r.webTag = r.isLead && r.active ? webTagOf(values[8]) : '';
     r.webOnly = !!r.webTag && v(r, 'AE') === 'וובינר' && webUntouched(values[8]); // לא נספר בסטטיסטיקות
-    // מי שנפתח מההרשמה נשאר בקבוצה גם אחרי שיחה ותאריך חזרה, עד סוף יום הוובינר (בקשת נריה, אישור שמואל 27.12.26). מלאי – יוצא
-    r.webTalked = !!r.webTag && !r.webOnly && v(r, 'AE') === 'וובינר' && v(r, 'AG').trim() === r.webTag;
-    r.webReg = (r.fresh && r.webOnly) || ((r.webOnly || r.webTalked) && r.due !== 'stock' && webDayOf(r.webTag) >= t);
+    // מי שנפתח מההרשמה נשאר בקבוצה גם אחרי שיחה ותאריך חזרה, עד סוף יום הוובינר (בקשת נריה, אישור שמואל 27.12.26). מלאי – יוצא.
+    // אחרי הוובינר עובר לרגילים רק מי שיש אצלו סיכום שיחה; "לא ענה" או "לא יכול לדבר" – נשאר בקבוצה (שמואל 27.12.26)
+    r.webMine = r.webOnly || (!!r.webTag && v(r, 'AE') === 'וובינר' && v(r, 'AG').trim() === r.webTag);
+    r.webTalked = r.webMine && webHasTalk(values[8]);
+    r.webReg = r.webMine && r.due !== 'stock' && (!r.webTalked || webDayOf(r.webTag) >= t);
     if (r.webReg) r.fresh = false;
     // CRM (14.12.26): הקשר האחרון לפי ההערות (ואם אין – J); ליד פעיל בלי קשר 7 ימים ומעלה = "לא דיברו שבוע"
     r.lastTouch = lastTouch(values[8], values[9]);
@@ -449,6 +451,16 @@ function neverContacted(notes) {
 function webTagOf(notes) { const m = String(notes || '').match(/וובינר: נרשם לוובינר ([^\n,]+)/); return m ? m[1].trim() : ''; }
 /** "וובינר עסקים קטנים 4.1.27" → היום של הוובינר; בלי תאריך בשם → 0 */
 function webDayOf(tag) { const m = String(tag).match(/(\d{1,2})[.\/](\d{1,2})[.\/](\d{4}|\d{2})(?!\d)/); return m ? new Date(m[3].length === 2 ? 2000 + +m[3] : +m[3], m[2] - 1, +m[1]).getTime() : 0; }
+/** יש סיכום שיחה: סיכום הקלטה, או הערה כתובה של אדם (4 מילים ומעלה) שאינה "לא ענה / לא יכול לדבר / לחזור אליו" */
+function webHasTalk(notes) {
+  return String(notes || '').split('\n').some(l => {
+    const m = l.trim().match(/^\d{1,2}[./]\d{1,2}[./]\d{2,4}\s+([^:]{1,30}):\s*(.*)$/);
+    if (!m || m[1].trim() === 'וובינר') return false;
+    if (/^\[סיכום (הקלטה|שיחה)/.test(m[2])) return true;
+    const x = m[2].replace(/\[[^\]]*\]/g, '').trim();
+    return x.split(/\s+/).length >= 4 && !/^\[לא ענה/.test(m[2]) && !/לא (ענה|ענתה|עונה|יכול|יכולה|יכל|יכלה|פנוי|פנויה|זמין|זמינה)(?=\s|$|[,.])|^לחזור/.test(x);
+  });
+}
 /** סדר הקבוצה: מי שצריך לחזור אליו היום או באיחור, אחר כך מי שעוד לא דיברו איתו, ובסוף חזרות עתידיות */
 function webSort(rows) {
   const g = r => r.due === 'overdue' || r.due === 'today' ? 0 : r.due === 'future' ? 2 : 1;
