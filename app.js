@@ -368,7 +368,7 @@ function webUntouched(notes) {
     return !!m && (m[1].trim() === 'וובינר' || /^\[לא ענה[^\]]*\]$/.test(m[2].trim()));
   });
 }
-const webBadge = r => r.webTag ? `<span class="badge purple">&#x1F3A5; נרשם ל${esc(r.webTag)}</span>${v(r, 'I').includes('היה ליד בעבר') ? '<span class="badge orange">&#x21A9; היה ליד בעבר</span>' : ''}` : '';
+const webBadge = r => r.webTag ? `<span class="badge purple">&#x1F3A5; נרשם ל${esc(r.webTag)}</span>${v(r, 'A').startsWith('שם לא ידוע') ? '<span class="badge orange">מ-WhatsApp, לשאול לשם</span>' : ''}${v(r, 'I').includes('היה ליד בעבר') ? '<span class="badge orange">&#x21A9; היה ליד בעבר</span>' : ''}` : '';
 const byDue = (a, b) => (a.kTime ?? 9e15) - (b.kTime ?? 9e15);
 
 /* ---------- ניווט (כולל כפתור "חזרה" של המכשיר באפליקציה המותקנת) ---------- */
