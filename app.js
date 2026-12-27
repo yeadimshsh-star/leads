@@ -628,7 +628,7 @@ function viewToday() {
       <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='';S.f.q='';go('all')"><b>${mineAll.filter(r => !r.webOnly).length}</b><span>לידים פתוחים שלי</span></div>
       <div class="stat" onclick="S.f.who='me';S.f.stage='leads';S.f.status='פעיל';S.f.due='stock';S.f.q='';go('all')"><b>${stock}</b><span>מלאי</span></div>
     </div>
-    ${meetBanner()}${webAskCard()}${failCards()}${newLeadCards()}
+    ${meetBanner()}${webNewCards()}${webAskCard()}${failCards()}${newLeadCards()}
     <div class="row" style="margin:0 0 10px">${DAYREP_VIEWERS.includes(S.data.me) ? `<button class="btn light" onclick="openDayRep()">&#x1F4CA; דוח יומי</button>` : ''}${S.data.canClients ? `<button class="btn light" onclick="openSvc()">&#x1F6CE; פניית שירות חדשה</button>` : ''}</div>
     <div class="muted" style="margin:-2px 2px 8px">לסידור ידני: לחיצה ארוכה על ליד וגרירה. הסדר נשמר לך בלבד.</div>
     ${nowRows.length ? `<h3 id="sec-now" class="nowh">&#x23F0; עכשיו – הבטחת לחזור (${nowRows.length})</h3><div class="nowgrp">${nowRows.map(leadItem).join('')}</div>` : ''}
@@ -640,6 +640,27 @@ function viewToday() {
     <h3>בשבוע הקרוב (${week.length})</h3>${sortList(week)}`;
 }
 
+/* וובינר חדש שהאפליקציה זיהתה לבד: שום נרשם לא נכנס לפני אישור של שמואל (27.12.26) */
+function webNewCards() {
+  S.webW = S.webW || {};
+  return (S.data.webNew || []).map((x, i) => {
+    const w = S.webW[x.id] = S.webW[x.id] || { date: x.date, time: x.time };
+    return `<div class="card" style="border-color:var(--amber)"><b>&#x1F3A5; וובינר חדש: ${esc(x.name.replace(/^וובינר\s+/, ''))}</b>
+      <div style="margin:4px 0">${x.n === 1 ? 'נרשם אחד' : x.n + ' נרשמים'} עד עכשיו. להכניס אותם, ואת מי שיירשם בהמשך, ללידים של נריה?</div>
+      ${x.why ? `<div class="muted">${esc(x.why)}</div>` : ''}
+      <div class="grid2"><div><label>תאריך הוובינר</label><input type="date" value="${esc(w.date)}" min="${isoToday()}" onchange="S.webW[S.data.webNew[${i}].id].date=this.value"></div>
+      <div><label>שעה</label><input type="time" value="${esc(w.time)}" onchange="S.webW[S.data.webNew[${i}].id].time=this.value"></div></div>
+      <div class="row" style="margin-top:8px"><button class="btn" onclick="webNewDo(${i},'ok')">לאשר</button><button class="btn light" onclick="webNewDo(${i},'no')">לא רלוונטי</button></div></div>`;
+  }).join('');
+}
+async function webNewDo(i, how) {
+  const x = S.data.webNew[i], w = S.webW[x.id];
+  if (how === 'ok' && (!w.date || !w.time)) return toast('חסר תאריך או שעה', true);
+  if (how === 'no' && !confirm('לא להכניס נרשמים מ"' + x.name + '"?')) return;
+  busy(true);
+  try { await call('webReg', { neu: how, id: x.id, date: w.date, time: w.time }); S.data.webNew = S.data.webNew.filter(y => y.id !== x.id); saveCache(); toast(how === 'ok' ? 'אושר. הנרשמים ייכנסו תוך רבע שעה' : 'הוסר'); render(); }
+  catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
+}
 /* נרשמי וובינר אחרי הוובינר: שאלה לשמואל. שום דבר לא נמחק בלי אישור (24.12.26) */
 function webAskCard() {
   const q = S.data.webAsk; if (!q) return '';
@@ -649,11 +670,11 @@ function webAskCard() {
     : !L.length ? '<div class="muted">אין את מי למחוק</div><div class="row" style="margin-top:8px"><button class="btn light" onclick="webAskDo(\'keep\')">סגירה</button></div>'
     : `<div class="muted" style="margin:6px 0">${L.map(x => esc(x[1])).join(' · ')}</div><div class="row"><button class="btn danger" onclick="webAskDo('do')">למחוק ${L.length}</button><button class="btn light" onclick="webAskDo('keep')">להשאיר את כולם</button></div>`}</div>`;
 }
-async function webAskLoad() { busy(true); try { S.webAsk = (await call('webReg', { clean: 'dry' })).rows; render(); } catch (e) { toast(e.message || String(e), true); } finally { busy(false); } }
+async function webAskLoad() { busy(true); try { S.webAsk = (await call('webReg', { clean: 'dry', key: S.data.webAsk.key })).rows; render(); } catch (e) { toast(e.message || String(e), true); } finally { busy(false); } }
 async function webAskDo(how) {
   if (how === 'do' && !confirm('למחוק ' + S.webAsk.length + ' נרשמים? לפני המחיקה נשמר גיבוי.')) return;
   busy(true);
-  try { const r = await call('webReg', { clean: how, ids: (S.webAsk || []).map(x => x[0]) }); S.data.webAsk = null; S.webAsk = null; toast(how === 'do' ? 'נמחקו ' + r.n : 'נשארו כולם'); render(); if (how === 'do') reload(true); }
+  try { const r = await call('webReg', { clean: how, key: S.data.webAsk.key, ids: (S.webAsk || []).map(x => x[0]) }); S.data.webAsk = null; S.webAsk = null; toast(how === 'do' ? 'נמחקו ' + r.n : 'נשארו כולם'); render(); if (how === 'do') reload(true); }
   catch (e) { toast(e.message || String(e), true); } finally { busy(false); }
 }
 
