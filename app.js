@@ -1,3 +1,4 @@
+window.APP_VER = '202612290858';
 /* ---------- מצב ---------- */
 const S = {
   data: null, view: 'today', limit: 100, templates: null, current: null,
@@ -309,7 +310,7 @@ function setWho(updating) {
     : pend ? '<span style="color:var(--danger)">⚠ ' + pend + ' שינויים ממתינים לשליחה</span>'
     : fails().length ? '<span style="color:var(--danger);cursor:pointer" onclick="go(\'today\')">⚠ ' + fails().length + ' לא נשמרו</span>'
     : updating ? 'מתעדכן…' : at;
-  document.getElementById('who').innerHTML = 'שלום ' + esc(S.data ? S.data.me : '') + '<br>' + line;
+  document.getElementById('who').innerHTML = 'שלום ' + esc(S.data ? S.data.me : '') + '<br>' + (S.newVer && !S.bgN && !pend ? '<span style="cursor:pointer;text-decoration:underline" onclick="verReload()">גרסה חדשה – לעדכון</span>' : line);
   const bs = document.getElementById('bgSave');
   if (bs) { bs.style.display = S.bgN ? 'flex' : 'none'; document.getElementById('bgSaveT').textContent = 'שומר' + (S.bgN > 1 ? ' ' + S.bgN + ' שינויים' : '') + '…'; }
 }
@@ -3014,9 +3015,69 @@ function toast(msg, err) {
   clearTimeout(S.tt); S.tt = setTimeout(() => t.style.display = 'none', err ? 6000 : 2500);
 }
 function busy(on) { document.getElementById('loading').style.display = on ? 'flex' : 'none'; }
+/* ---------- מעבר לבד לגרסה חדשה (שמואל 29.12.26: אפרים ראה "שומר…" כי הדף נשאר פתוח על גרסה ישנה) ----------
+ * כל 5 דקות, ובחזרה לאפליקציה, משווים את הגרסה שרצה לזו שבאתר. יש חדשה → הדף נטען מחדש, רק אחרי 3 דקות בלי נגיעה
+ * וכשאין שמירה, הקלטה, חלון פתוח או טקסט שלא נשמר. אם אי אפשר – ליד השם מופיע "גרסה חדשה – לעדכון".
+ * אחרי הטעינה חוזרים לאותו מסך ולאותו כרטיס. רק באפליקציה (לא בקישור הישן של גוגל). */
+const VER_KEY = 'yaadim-ver-try', VER_RESUME = 'yaadim-ver-resume', VER_IDLE = 3 * 60 * 1000, VER_EVERY = 5 * 60 * 1000;
+S.lastAct = Date.now(); S.verAt = Date.now();
+['pointerdown', 'keydown', 'input', 'touchstart', 'wheel'].forEach(t => window.addEventListener(t, () => { S.lastAct = Date.now(); }, { capture: true, passive: true }));
+/** דברים שטעינה מחדש הייתה קוטעת – גם בלחיצה ידנית לא מעדכנים */
+function verBusy() { return !!(S.bgN || S.pumping || outbox().length || S.recBusy || S.mic || S.dict || S.erOpen || (S.as && S.as.busy) || document.getElementById('loading').style.display === 'flex' || document.getElementById('meetBox')); }
+function verCanAuto() {
+  if (!S.data || verBusy() || Date.now() - S.lastAct < VER_IDLE || missingNext()) return false;
+  if (S.view === 'new' || S.view === 'svc' || (S.asHist || []).length) return false;
+  if ([...document.body.children].some(el => /^999\d$/.test(el.style.zIndex))) return false; // חלון שאלה פתוח
+  return ![...document.querySelectorAll('#panel textarea, #panel input, #main textarea, #main input')].some(el =>
+    el.classList.contains('changed') || (el.tagName === 'TEXTAREA' && el.value.trim() && !el.dataset.old) || (['nextDate', 'nextHour'].includes(el.id) && el.value !== el.defaultValue));
+}
+async function verCheck() {
+  if (!window.PWA || !window.APP_VER || S.verWork) return;
+  S.verWork = true;
+  try {
+    if (!S.newVer) {
+      if (Date.now() - S.verAt < VER_EVERY) return;
+      S.verAt = Date.now();
+      const m = (await (await fetch('sw.js', { cache: 'no-store' })).text()).match(/yaadim-(\d{12})/);
+      if (!m || m[1] <= window.APP_VER) return;
+      // האתר מתעדכן קובץ אחר קובץ: עוברים רק כשגם הדף וגם הקוד כבר חדשים
+      const page = await (await fetch(location.pathname, { cache: 'reload' })).text();
+      const code = await (await fetch('app.js?v=' + m[1], { cache: 'reload' })).text();
+      if (!page.includes('app.js?v=' + m[1]) || !code.includes("APP_VER = '" + m[1] + "'")) return;
+      S.newVer = m[1]; setWho(false);
+    }
+    const last = restore(VER_KEY) || {};
+    if (last.v === S.newVer && Date.now() - last.at < 60 * 60 * 1000) return; // כבר נוסה – לא נכנסים ללולאת טעינות
+    if (verCanAuto()) verReload(true);
+  } catch (e) { /* אין רשת – ננסה בפעם הבאה */ } finally { S.verWork = false; }
+}
+function verReload(auto) {
+  if (verBusy()) return auto ? undefined : toast('יש פעולה באמצע. כשתסתיים אפשר לעדכן', true);
+  if (!auto && isTyping() && !confirm('יש טקסט שעוד לא נשמר. לעדכן בכל זאת?')) return;
+  store(VER_KEY, { v: S.newVer, at: Date.now() });
+  try { sessionStorage.setItem(VER_RESUME, JSON.stringify({ at: Date.now(), view: S.view, lead: S.current ? (S.currentId || S.current.row) : '', y: window.scrollY, py: document.getElementById('panel').scrollTop })); } catch (e) { }
+  location.reload();
+}
+/** אחרי העדכון: חזרה למסך ולכרטיס שהיו פתוחים */
+function verResume() {
+  let x = null;
+  try { x = JSON.parse(sessionStorage.getItem(VER_RESUME) || 'null'); sessionStorage.removeItem(VER_RESUME); } catch (e) { }
+  if (!x || Date.now() - x.at > 2 * 60 * 1000 || !S.data) return;
+  if (x.view && x.view !== S.view) go(x.view);
+  const r = x.lead && S.rows.find(q => v(q, 'AO') === x.lead || q.row === x.lead);
+  if (r) { openLead(r.row); document.getElementById('panel').scrollTop = x.py || 0; } else window.scrollTo(0, x.y || 0);
+}
+setInterval(verCheck, 30 * 1000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (S.current) S.lastAct = Date.now(); // חזרו לכרטיס פתוח (למשל מ-WhatsApp) – לא מעדכנים מתחת לידיים
+  verCheck();
+});
+
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && S.current) closeLead(); });
 render();
 // קיצור דרך מהאייקון (לחיצה ארוכה): ?svc=1 פותח ישר את מסך פניית השירות
 if (/[?&]svc=1/.test(location.search)) { S.view = 'svc'; if (window.PWA) { history.replaceState({ view: 'today' }, '', location.pathname); history.pushState({ view: 'svc' }, ''); } }
 startFromCache();
+verResume();
 reload(true);
