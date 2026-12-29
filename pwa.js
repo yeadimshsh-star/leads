@@ -96,5 +96,5 @@ window.PWA = (function () {
     location.reload();
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
-  return { call, signOut, login: () => redirectLogin(false) };
+  return { clientId: CLIENT_ID, call, signOut, login: () => redirectLogin(false) };
 })();

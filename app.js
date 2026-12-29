@@ -1,4 +1,4 @@
-window.APP_VER = '202612290921';
+window.APP_VER = '202612291230';
 /* ---------- מצב ---------- */
 const S = {
   data: null, view: 'today', limit: 100, templates: null, current: null,
@@ -2949,21 +2949,74 @@ function asToLead(r) {
 /* ---------- שמירה באנשי קשר (אפרים, 19.11.26) ----------
  * נפתח חלון "איש קשר חדש" של Google כשהפרטים כבר מלאים, ורק לוחצים שמירה (שמואל, 27.12.26 – במקום הורדת קובץ).
  * האיש נשמר בחשבון Google הראשי של הטלפון ומופיע באנשי הקשר דרך הסנכרון. באייפון נשאר הכרטיס (vCard), שפותח שם חלון שמירה. השם: "<שם> ליד", ובשורות שאינן ליד – "<שם> לקוח". */
+/** הדף של Google (כשהחלון שלנו לא פעיל למשתמש, או כגיבוי) */
+function googleContact(r, intl, mail) {
+  const q = { givenname: v(r, 'A') || 'ללא שם', familyname: r.isLead ? 'ליד' : 'לקוח', phone: intl };
+  if (mail) q.email = mail;
+  const l = document.createElement('a');
+  l.href = 'https://contacts.google.com/new?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&');
+  l.target = '_blank'; l.rel = 'noopener noreferrer';
+  document.body.appendChild(l); l.click(); l.remove();
+}
+/** אישור גישה לאנשי הקשר של המשתמש עצמו. תקף כשעה ונשמר רק בזיכרון. חייב להיקרא ישר מהלחיצה (Google פותח חלון) */
+function contactToken() {
+  if (S.ctok && S.ctok.till > Date.now()) return Promise.resolve(S.ctok.t);
+  return new Promise((ok, no) => {
+    let hint = ''; try { hint = localStorage.getItem('yaadim-login-hint') || ''; } catch (e) { }
+    google.accounts.oauth2.initTokenClient({
+      client_id: PWA.clientId, scope: CONTACT_SCOPE, login_hint: hint, prompt: '',
+      callback: a => {
+        if (a.error || !google.accounts.oauth2.hasGrantedAllScopes(a, CONTACT_SCOPE)) return no(new Error('לא אושרה גישה לאנשי הקשר'));
+        S.ctok = { t: a.access_token, till: Date.now() + (Number(a.expires_in) - 120) * 1000 };
+        ok(a.access_token);
+      },
+      error_callback: e => no(new Error(e && e.type === 'popup_closed' ? 'החלון של Google נסגר לפני האישור' : 'החלון של Google לא נפתח'))
+    }).requestAccessToken();
+  });
+}
+const CONTACT_SCOPE = 'https://www.googleapis.com/auth/contacts';
+/** חלון שמירת איש קשר בתוך האפליקציה (שמואל 29.12.26: הדף של Google לא נוח). נשמר בחשבון Google של המשתמש ומגיע לטלפון בסנכרון */
+function contactBox(c, viaGoogle) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'position:fixed;inset:0;background:var(--shade);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+  const fld = (k, t, type, val) => `<label style="display:block;margin-top:10px">${t}<input data-c="${k}" type="${type}" value="${esc(val)}" ${type === 'text' ? '' : 'dir="ltr"'} style="width:100%;margin-top:4px"></label>`;
+  wrap.innerHTML = `<div class="card" style="max-width:420px;width:100%;margin:0">
+    <h3 style="margin-top:0">שמירה באנשי קשר</h3>
+    ${fld('name', 'שם', 'text', c.name)}${fld('phone', 'טלפון', 'tel', c.phone)}${c.p2 ? fld('p2', 'טלפון נוסף', 'tel', c.p2) : ''}${c.mail ? fld('mail', 'מייל', 'email', c.mail) : ''}
+    <div data-m style="display:none;margin-top:12px"></div>
+    <div style="display:flex;gap:8px;margin-top:16px"><button class="btn" data-k="save" style="flex:1">שמירה</button><button class="btn ghost" data-k="x">ביטול</button></div></div>`;
+  const get = k => { const el = wrap.querySelector(`[data-c="${k}"]`); return el ? el.value.trim() : ''; };
+  const btn = wrap.querySelector('[data-k="save"]'), msg = wrap.querySelector('[data-m]');
+  const intl = p => { const d = p.replace(/\D/g, ''); return d.startsWith('0') ? '+972' + d.slice(1) : '+' + d; };
+  wrap.querySelector('[data-k="x"]').onclick = () => wrap.remove();
+  btn.onclick = async () => {
+    const name = get('name'), phones = [get('phone'), get('p2')].filter(p => p.replace(/\D/g, '').length >= 9), mail = get('mail');
+    if (!name || !phones.length) return toast('צריך שם ומספר טלפון', true);
+    btn.disabled = true; btn.textContent = 'שומר…'; msg.style.display = 'none';
+    try {
+      const t = await contactToken();
+      const res = await fetch('https://people.googleapis.com/v1/people:createContact?personFields=names', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ names: [{ givenName: name }], phoneNumbers: phones.map(p => ({ value: intl(p), type: 'mobile' })), ...(mail ? { emailAddresses: [{ value: mail }] } : {}) })
+      });
+      if (!res.ok) { if (res.status === 401) S.ctok = null; throw new Error('Google לא שמר את איש הקשר (' + res.status + ')'); }
+      wrap.remove(); toast('נשמר באנשי הקשר: ' + name);
+    } catch (e) {
+      btn.disabled = false; btn.textContent = 'לנסות שוב';
+      msg.innerHTML = `<div class="muted">${esc(/[א-ת]/.test(e.message) ? e.message : 'אין חיבור לאינטרנט כרגע')}. איש הקשר לא נשמר.</div><button class="btn light" style="margin-top:8px;width:100%">לשמור דרך הדף של Google</button>`;
+      msg.style.display = 'block'; msg.querySelector('button').onclick = () => { wrap.remove(); viaGoogle(); };
+    }
+  };
+  document.body.appendChild(wrap);
+}
 async function saveContact() {
   const r = S.current, phone = v(r, 'E').replace(/\D/g, '');
   if (!phone) return toast('אין מספר טלפון', true);
   const name = (v(r, 'A') || 'ללא שם') + (r.isLead ? ' ליד' : ' לקוח');
   const intl = phone.startsWith('0') ? '+972' + phone.slice(1) : '+' + phone;
   const p2 = v(r, 'F').replace(/\D/g, ''), mail = clientEmail(r);
-  if (!IS_IOS) {
-    const q = { givenname: v(r, 'A') || 'ללא שם', familyname: r.isLead ? 'ליד' : 'לקוח', phone: intl };
-    if (mail) q.email = mail;
-    const l = document.createElement('a');
-    l.href = 'https://contacts.google.com/new?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&');
-    l.target = '_blank'; l.rel = 'noopener noreferrer';
-    document.body.appendChild(l); l.click(); l.remove();
-    return;
-  }
+  if (!IS_IOS && S.data.contacts && window.PWA && window.google && google.accounts && google.accounts.oauth2) return contactBox({ name, phone, p2: p2.length >= 9 ? v(r, 'F') : '', mail }, () => googleContact(r, intl, mail));
+  if (!IS_IOS) return googleContact(r, intl, mail);
   const vcf = ['BEGIN:VCARD', 'VERSION:3.0', 'FN:' + name, 'N:;' + name + ';;;', 'TEL;TYPE=CELL:' + intl]
     .concat(p2.length >= 9 ? ['TEL;TYPE=CELL:' + (p2.startsWith('0') ? '+972' + p2.slice(1) : '+' + p2)] : [])
     .concat(mail ? ['EMAIL:' + mail] : []).concat(['END:VCARD']).join('\r\n');
