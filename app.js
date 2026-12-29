@@ -1,4 +1,4 @@
-window.APP_VER = '202612290858';
+window.APP_VER = '202612290921';
 /* ---------- מצב ---------- */
 const S = {
   data: null, view: 'today', limit: 100, templates: null, current: null,
@@ -300,6 +300,8 @@ function patchRow(p) {
 /* עותק הנתונים בדפדפן: פתיחה מיידית, והנתונים העדכניים נטענים ברקע */
 const CACHE_KEY = 'yaadim-leads-cache-v1';
 const REFRESH_MS = 10 * 60 * 1000;
+// יום וובינר, עד חצות: כל 5 דקות, כדי שנרשמים למעטפת יופיעו מהר (29.12.26)
+const refreshMs = () => { const f = S.data && S.data.fast; return f && Date.now() >= f.from && Date.now() < f.till ? 5 * 60 * 1000 : REFRESH_MS; };
 function store(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { } }
 function restore(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } }
 function saveCache() { if (S.data) store(CACHE_KEY, { data: S.data, at: S.loadedAt }); }
@@ -360,7 +362,7 @@ function startFromCache() {
 function maybeRefresh() {
   if (document.visibilityState === 'visible' && (restore(FAILREP_KEY) || []).length) failFlush();
   if (document.visibilityState === 'visible' && !S.bgN && outbox().length) { flushOutbox(); return; }
-  if (document.visibilityState === 'visible' && S.loadedAt && Date.now() - S.loadedAt > REFRESH_MS && !isTyping()) reload(true);
+  if (document.visibilityState === 'visible' && S.loadedAt && Date.now() - S.loadedAt > refreshMs() && !isTyping()) reload(true);
 }
 document.addEventListener('visibilitychange', maybeRefresh);
 setInterval(maybeRefresh, 60 * 1000);
@@ -576,6 +578,12 @@ function statusBadge(r) {
   const cls = h === 'פעיל' ? 'green' : h === 'נמכר' ? '' : 'gray';
   return `<span class="badge ${cls}">${esc(h || '—')}</span>`;
 }
+/** שעת ההרשמה בדף המעטפת, ביומיים שאחריה (שריה כלף דרך שמואל, 29.12.26: לדעת מי נרשם עד חצות) */
+function envBadge(r) {
+  const m = [...v(r, 'I').matchAll(/בדף מעטפת צמיחה.*?(\d\d)\.(\d\d)\.(\d\d) בשעה (\d\d:\d\d)/g)].pop();
+  if (!m || !r.active || today0() - new Date(2000 + +m[3], m[2] - 1, +m[1]) > 2 * 86400000) return '';
+  return `<span class="badge purple">&#x1F4DD; נרשם למעטפת ${m[1]}/${m[2]} בשעה ${m[4]}</span>`;
+}
 function leadItem(r) {
   const phone = v(r, 'E');
   const cls = isDueNow(r) ? 'now' : r.fresh || (r.webReg && r.due !== 'overdue' && r.due !== 'today') ? 'fresh' : r.active && (r.due === 'overdue' || r.due === 'today') ? r.due : '';
@@ -583,7 +591,7 @@ function leadItem(r) {
     <div class="main">
       <div class="name">${esc(v(r, 'A') || '(ללא שם)')}</div>
       <div class="sub">${esc(v(r, 'G'))} · ${esc(v(r, 'C'))}</div>
-      <div>${r.isService ? '<span class="badge orange">&#x1F6CE; פניית שירות</span>' : ''}${r.isLead && r.active && String(v(r, 'I')).includes('[נשלח קישור לקביעת פגישה') ? '<span class="badge orange">&#x1F4C5; נשלח קישור – הלקוח עוד לא קבע</span>' : ''}${freshBadge(r)}${webBadge(r)}${statusBadge(r)}${r.webReg && r.kTime === null ? '' : dueBadge(r)}${cbBadge(r)}${r.active ? tempBadge(r) : ''}${staleBadge(r)}</div>
+      <div>${r.isService ? '<span class="badge orange">&#x1F6CE; פניית שירות</span>' : ''}${r.isLead && r.active && String(v(r, 'I')).includes('[נשלח קישור לקביעת פגישה') ? '<span class="badge orange">&#x1F4C5; נשלח קישור – הלקוח עוד לא קבע</span>' : ''}${envBadge(r)}${freshBadge(r)}${webBadge(r)}${statusBadge(r)}${r.webReg && r.kTime === null ? '' : dueBadge(r)}${cbBadge(r)}${r.active ? tempBadge(r) : ''}${staleBadge(r)}</div>
     </div>
     <div class="acts" onclick="event.stopPropagation()">
       ${phone ? `<a class="icon ph" href="tel:${esc(phone)}" onclick="return dial(this)" title="חיוג">${ICON.phone}</a>
