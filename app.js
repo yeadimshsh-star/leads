@@ -1,4 +1,4 @@
-window.APP_VER = '202612291230';
+window.APP_VER = '202612291243';
 /* ---------- מצב ---------- */
 const S = {
   data: null, view: 'today', limit: 100, templates: null, current: null,
@@ -2948,10 +2948,10 @@ function asToLead(r) {
 }
 /* ---------- שמירה באנשי קשר (אפרים, 19.11.26) ----------
  * נפתח חלון "איש קשר חדש" של Google כשהפרטים כבר מלאים, ורק לוחצים שמירה (שמואל, 27.12.26 – במקום הורדת קובץ).
- * האיש נשמר בחשבון Google הראשי של הטלפון ומופיע באנשי הקשר דרך הסנכרון. באייפון נשאר הכרטיס (vCard), שפותח שם חלון שמירה. השם: "<שם> ליד", ובשורות שאינן ליד – "<שם> לקוח". */
+ * האיש נשמר בחשבון Google הראשי של הטלפון ומופיע באנשי הקשר דרך הסנכרון. באייפון נשאר הכרטיס (vCard), שפותח שם חלון שמירה. השם: "<שם> - ליד יעדים", ובשורות שאינן ליד – "<שם> - לקוח יעדים" (שמואל 29.12.26). */
 /** הדף של Google (כשהחלון שלנו לא פעיל למשתמש, או כגיבוי) */
 function googleContact(r, intl, mail) {
-  const q = { givenname: v(r, 'A') || 'ללא שם', familyname: r.isLead ? 'ליד' : 'לקוח', phone: intl };
+  const q = { givenname: v(r, 'A') || 'ללא שם', familyname: r.isLead ? '- ליד יעדים' : '- לקוח יעדים', phone: intl };
   if (mail) q.email = mail;
   const l = document.createElement('a');
   l.href = 'https://contacts.google.com/new?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&');
@@ -3012,7 +3012,7 @@ function contactBox(c, viaGoogle) {
 async function saveContact() {
   const r = S.current, phone = v(r, 'E').replace(/\D/g, '');
   if (!phone) return toast('אין מספר טלפון', true);
-  const name = (v(r, 'A') || 'ללא שם') + (r.isLead ? ' ליד' : ' לקוח');
+  const name = (v(r, 'A') || 'ללא שם') + (r.isLead ? ' - ליד יעדים' : ' - לקוח יעדים');
   const intl = phone.startsWith('0') ? '+972' + phone.slice(1) : '+' + phone;
   const p2 = v(r, 'F').replace(/\D/g, ''), mail = clientEmail(r);
   if (!IS_IOS && S.data.contacts && window.PWA && window.google && google.accounts && google.accounts.oauth2) return contactBox({ name, phone, p2: p2.length >= 9 ? v(r, 'F') : '', mail }, () => googleContact(r, intl, mail));
