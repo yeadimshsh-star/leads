@@ -1,4 +1,4 @@
-window.APP_VER = '202612291247';
+window.APP_VER = '202612300853';
 /* ---------- מצב ---------- */
 const S = {
   data: null, view: 'today', limit: 100, templates: null, current: null,
@@ -579,11 +579,11 @@ function statusBadge(r) {
   const cls = h === 'פעיל' ? 'green' : h === 'נמכר' ? '' : 'gray';
   return `<span class="badge ${cls}">${esc(h || '—')}</span>`;
 }
-/** שעת ההרשמה בדף המעטפת, ביומיים שאחריה (שריה כלף דרך שמואל, 29.12.26: לדעת מי נרשם עד חצות) */
+/** שעת ההרשמה בדף המעטפת והמקור, ביומיים שאחריה (שריה כלף דרך שמואל, 29-30.12.26: מי נרשם עד חצות ומאיפה). השמות בעברית נכתבים להערה בשרת – ENV_SOURCES */
 function envBadge(r) {
-  const m = [...v(r, 'I').matchAll(/בדף מעטפת צמיחה.*?(\d\d)\.(\d\d)\.(\d\d) בשעה (\d\d:\d\d)/g)].pop();
-  if (!m || !r.active || today0() - new Date(2000 + +m[3], m[2] - 1, +m[1]) > 2 * 86400000) return '';
-  return `<span class="badge purple">&#x1F4DD; נרשם למעטפת ${m[1]}/${m[2]} בשעה ${m[4]}</span>`;
+  const m = [...v(r, 'I').matchAll(/בדף מעטפת צמיחה(?: \((?:מקור: )?(.*?)\))?(?:,| ב-).*?(\d\d)\.(\d\d)\.(\d\d) בשעה (\d\d:\d\d)/g)].pop();
+  if (!m || !r.active || today0() - new Date(2000 + +m[4], m[3] - 1, +m[2]) > 2 * 86400000) return '';
+  return `<span class="badge purple">&#x1F4DD; נרשם למעטפת ${m[2]}/${m[3]} בשעה ${m[5]}</span>${m[1] ? `<span class="badge purple">מקור: ${esc(m[1])}</span>` : ''}`;
 }
 function leadItem(r) {
   const phone = v(r, 'E');
