@@ -1,4 +1,4 @@
-window.APP_VER = '202612300853';
+window.APP_VER = '202612311143';
 /* ---------- מצב ---------- */
 const S = {
   data: null, view: 'today', limit: 100, templates: null, current: null,
@@ -1163,8 +1163,19 @@ function rate(key) {
   return map[key];
 }
 const SELLER = 'נריה';
+/** הליד של נריה שממנו יצאה הרכישה. ליד פתוח, או ליד שנפתח אחרי הרכישה, אינו מכירה (רועי ורטמן, 31.12.26) */
 function sellerLead(p, leadStage) {
-  return S.rows.find(x => x.isLead && v(x, 'G') === leadStage && v(x, 'C') === SELLER && (sameClient(x, p) || (v(x, 'A') && v(x, 'A') === v(p, 'A'))));
+  const j = parseDate(v(p, 'J'));
+  return S.rows.find(x => x.isLead && v(x, 'G') === leadStage && v(x, 'C') === SELLER && v(x, 'H') !== 'פעיל' &&
+    !(j && parseDate(v(x, 'J')) > j) && (sameClient(x, p) || (v(x, 'A') && v(x, 'A') === v(p, 'A'))));
+}
+/** נריה מכר את הפגישה: מליד פגישה, או מליד צמיחה/ליווי שנסגר באותו יום כפגישה ולא כמוצר שלו (זלמן ברנדווין, 31.12.26) */
+function sellerMeet(p) {
+  if (sellerLead(p, 'ליד פגישה')) return true;
+  return ['צמיחה עסקית', 'ליווי מקיף'].some(k => {
+    const x = sellerLead(p, 'ליד ' + k);
+    return x && v(x, 'H') === 'נמכר' && v(x, 'L') === v(p, 'J') && !S.rows.some(r => v(r, 'G') === 'רכש ' + k && sameClient(r, p));
+  });
 }
 /** בונוסים לפי הכללים של תהליך הכנת השכר: רק מכירות של נריה, ורק כשהתממשו */
 function bonusItems() {
@@ -1172,7 +1183,7 @@ function bonusItems() {
   S.rows.filter(r => !r.isLead).forEach(p => {
     const g = v(p, 'G'), O = num(v(p, 'O')), name = v(p, 'A');
     if (g === 'רכש פגישה') {
-      if (!sellerLead(p, 'ליד פגישה')) return;
+      if (!sellerMeet(p)) return;
       const txt = v(p, 'N') + ' ' + v(p, 'I');
       // 07.12.26 (שמואל): O ריק לא אומר מתנה – רק כשכתוב "מתנה" במפורש (ישראל אוחנה שילם במזומן ו-O לא נרשם).
       // O עם 0 / "לא רלוונטי" נשאר מתנה, כמו קודם.
@@ -1194,7 +1205,7 @@ function bonusItems() {
       const d = parseDate(v(p, 'J'));
       let it = null;
       if (sellerLead(p, 'ליד ליווי מקיף')) it = { name, type: 'ליווי שנריה מכר', amount: rate('accDirect'), date: d, row: p.row };
-      else if (S.rows.some(m => v(m, 'G') === 'רכש פגישה' && sameClient(m, p) && sellerLead(m, 'ליד פגישה')))
+      else if (S.rows.some(m => v(m, 'G') === 'רכש פגישה' && sameClient(m, p) && sellerMeet(m)))
         it = { name, type: 'ליווי שאפרים מכר אחרי פגישה של נריה', amount: rate('accEfraim'), date: d, row: p.row };
       if (!it) return;
       if (d && d <= t) items.push(it); else pending.push({ ...it, why: d ? 'הליווי מתחיל ב־' + v(p, 'J') : 'עוד אין תאריך תחילת ליווי' });
